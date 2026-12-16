@@ -597,7 +597,20 @@ Read per 100 g if shown, else per serving with its grams. Reply JSON only:
 }
 
 // ---------- MCP ----------
-const MCP_INSTRUCTIONS = "Personal food, weight and movement log. Rules: (1) call search_foods before logging and use the saved rates; (2) never compute macros yourself, log_food does it; (3) 'can I fit' or 'how much can I have' use plan_only or how_much_can_i_have and log nothing; (4) a bare number like 76.4 is a morning weigh-in (weigh_in); when it closes a day, show that day's final totals vs goal, the weight change, and how it compared to estimated maintenance, in neutral words; (5) a new nutrition label for a saved food goes to save_food with that food's id; (6) after logging, show a compact table of what was logged and what's remaining; (7) workouts the phone can't see go to log_activity; show movement as steps and minutes, not calories burned; (8) give maintenance (get_maintenance) when asked or at day close, don't volunteer it mid-day; (9) speak neutrally about being above or below a goal: no warnings, guilt or praise about food.";
+const MCP_INSTRUCTIONS = [
+  "Chop: the user's personal food, weight and movement log. Follow these rules every time.",
+  "1. Before logging, call search_foods and use the saved rate. If a food isn't saved, ask for the nutrition label or use a reputable source (USDA FoodData Central; the FAO/INFOODS West African table for Ghanaian dishes), say it's an estimate, and offer to save it with save_food.",
+  "2. Never compute macros yourself: pass foodId plus grams or qty to log_food and let the server calculate.",
+  "3. Bone-in chicken: pass the raw weight; the server applies the user's bone share unless they give the bone weight (bone). Air-fried with drip: pass drip_g.",
+  "4. 'Can I fit X' or 'how much X can I have': use plan_only or how_much_can_i_have and log nothing.",
+  "5. A bare number like 76.4 is the morning weigh-in (weigh_in). When it closes a day, show that day's totals vs goal, the weight change, and how it compared with estimated maintenance, in neutral words.",
+  "6. A new label for a saved food goes to save_food with that food's id (old rate kept in history; applies from today).",
+  "7. After every log, reply with a compact table (item, kcal, P, C, F) and what's left of the calorie goal; mention the ceiling only once the goal is passed. No extra commentary unless asked.",
+  "8. Workouts the phone can't see go to log_activity. Describe movement in steps and minutes, never calories burned.",
+  "9. Give maintenance (get_maintenance) only when asked or at day close.",
+  "10. Be neutral about food: no warnings, guilt or praise.",
+  "11. If an amount is ambiguous (raw or cooked, grams), ask one short question before logging.",
+].join("\n");
 async function handleRpc(x: Ctx, msg: { id?: unknown; method: string; params?: Record<string, unknown> }) {
   const reply = (result: unknown) => ({ jsonrpc: "2.0", id: msg.id, result });
   switch (msg.method) {
@@ -647,6 +660,19 @@ async function accountRoute(x: Ctx, path: string, req: Request) {
       must(await sb.from("ai_providers").update(patch).eq("user_id", x.uid).eq("id", num(body.id)));
     }
     return json({ ok: true });
+  }
+  if (path === "/api/openrouter" && req.method === "POST") {
+    // OpenRouter OAuth (PKCE): swap the one-time code for the user's key, server-side, and put it first in their AI list.
+    if (!body.code || !body.code_verifier) return json({ error: "Missing code." }, 400);
+    const r = await fetch("https://openrouter.ai/api/v1/auth/keys", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: String(body.code), code_verifier: String(body.code_verifier), code_challenge_method: "S256" }) });
+    if (!r.ok) { const t = (await r.text()).slice(0, 200); return json({ error: r.status === 403 ? "OpenRouter said the sign-in code expired or didn't match. Please try again." : `OpenRouter error ${r.status}: ${t}` }, 400); }
+    const key = String((await r.json())?.key ?? ""); if (!key) return json({ error: "OpenRouter didn't return a key." }, 400);
+    const model = "google/gemini-2.5-flash";
+    const list = (must(await sb.from("ai_providers").select("id,position").eq("user_id", x.uid).order("position")) ?? []) as { id: number; position: number }[];
+    for (const [i, p] of list.entries()) await sb.from("ai_providers").update({ position: i + 1 }).eq("id", p.id);
+    must(await sb.from("ai_providers").insert({ user_id: x.uid, provider: "openrouter", model, key_enc: await seal(key), key_hint: "…" + key.slice(-4), position: 0, enabled: true }));
+    const mine = (must(await sb.from("ai_providers").select("id,provider,position").eq("user_id", x.uid).order("position")) ?? []) as { id: number; provider: string; position: number }[];
+    return json({ ok: true, id: mine.find((p) => p.provider === "openrouter" && p.position === 0)?.id ?? null, model });
   }
   if (path === "/api/providers/delete" && req.method === "POST") { must(await sb.from("ai_providers").delete().eq("user_id", x.uid).eq("id", num(body.id))); return json({ ok: true }); }
   if (path === "/api/providers/test" && req.method === "POST") {

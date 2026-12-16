@@ -51,7 +51,7 @@ const runShortcut = (text, back = "today") => "shortcuts://x-callback-url/run-sh
 async function connectHealth() {
   try {
     for (const t of (S.me?.tokens || []).filter((t) => t.name === HKEY)) await api("/api/tokens/delete", { id: t.id });
-    const r = await api("/api/tokens", { name: HKEY });
+    const r = await withBusy("Preparing Apple Health…", () => api("/api/tokens", { name: HKEY }), "The Shortcuts app opens next");
     location.href = runShortcut(JSON.stringify({ setup_key: r.token }), "you");
   } catch (e) { toast(e.message); }
 }
@@ -272,7 +272,7 @@ function previewWeigh(kg) {
 }
 async function weighIn(kg) {
   try {
-    const r = await tool("weigh_in", { kg }); hidePv(); $("msg").value = ""; $("w-kg").value = ""; await reload();
+    const r = await withBusy("Logging your weigh-in…", () => tool("weigh_in", { kg })); hidePv(); $("msg").value = ""; $("w-kg").value = ""; await reload();
     const cd = r.closed_day; const payload = { weight_kg: kg }; if (cd) Object.assign(payload, { kcal: cd.eaten.k, protein: cd.eaten.p, carbs: cd.eaten.c, fat: cd.eaten.f, date: cd.date });
     if (/iPhone|iPad/.test(navigator.userAgent)) { const pv = $("pv"); clear(pv); pv.hidden = false; pv.append(h("div", { class: "row between" }, h("div", null, h("b", { text: "Weigh-in logged" }), h("div", { class: "sub", text: "Send it" + (cd ? " and yesterday's food" : "") + " to Apple Health now, or let tonight's automatic sync do it." })), h("a", { class: "btn ghost sm", style: "text-decoration:none", href: runShortcut(null, "today"), onclick: () => setTimeout(hidePv, 500) }, icon("heartbeat"), "Save"))); }
     else toast("Weigh-in logged");
@@ -457,7 +457,8 @@ function renderYou() {
         sb_("plugs-connected", "Test", async () => { try { const r = await api("/api/providers/test", { id: x.id }); toast(r.ok ? "Working" : "Failed: " + r.error); await reload(); } catch (e) { toast(e.message); } }),
         sb_("trash", "Remove", () => act(() => api("/api/providers/delete", { id: x.id }), "Removed")))));
   });
-  g.append(cell("plus-circle", "k", "Link an AI", "Gemini, ChatGPT, Claude or OpenRouter with your own API key", h("i", { class: "ph ph-caret-right muted" }), providerSheet));
+  g.append(cell("plus-circle", "k", "Link an AI", "Sign in with OpenRouter, use a free Gemini key, or chat from ChatGPT or Claude", h("i", { class: "ph ph-caret-right muted" }), linkAI));
+  prov.filter((x) => x.provider === "openrouter").forEach((x) => g.append(cell("list-magnifying-glass", "p", "Change OpenRouter model", x.model, h("i", { class: "ph ph-caret-right muted" }), () => modelPicker(x.id, x.model))));
   // connections
   g = $("g-connect"); clear(g);
   g.append(h("h3", { text: "Chat with your log from other apps" }), h("div", { class: "cell" }, h("div", { class: "grow sub", text: "Make a key for each app (Claude, ChatGPT, Gemini, the iPhone Shortcuts). They all share this account's log, so when one runs out you carry on in another." })));
@@ -470,6 +471,12 @@ function renderYou() {
     openSheet("New connection key", fld("t-name", "Which app is it for?", "", { placeholder: "Claude, ChatGPT, Gemini, iPhone Shortcuts" }),
       h("button", { class: "btn k", style: "margin-top:12px;width:100%", text: "Create key", onclick: async (ev) => { if (ev.currentTarget.disabled) return; ev.currentTarget.disabled = true; try { const r = await api("/api/tokens", { name: $("t-name").value.trim() || "Connector" }); S.newToken = r.token; closeSheet(); await reload(); } catch (e) { toast(e.message); } } }));
   }));
+  // appearance + help
+  g = $("g-look"); clear(g);
+  const th = store.get("chop_theme", "system");
+  const seg = h("div", { class: "seg", role: "group", "aria-label": "Appearance" }, ...[["system", "Auto"], ["light", "Light"], ["dark", "Dark"]].map(([v, l]) => h("button", { "aria-pressed": String(v === th), text: l, onclick: () => { applyTheme(v); renderYou(); } })));
+  g.append(h("h3", { text: "Appearance and help" }), cell("circle-half", "c", "Appearance", "Auto follows your phone", seg),
+    cell("signpost", "k", "Show me around", "Replay the quick tour", h("i", { class: "ph ph-caret-right muted" }), () => { store.set("chop_tour_done", 0); showWelcome(); }));
   // health
   g = $("g-health"); clear(g);
   g.append(h("h3", { text: "Apple Health" }));
@@ -545,9 +552,229 @@ if (SR) { const rec = new SR(); rec.lang = navigator.language || "en-GB"; rec.in
   rec.onend = () => { on = false; $("mic").setAttribute("aria-pressed", "false"); $("partial").hidden = true; };
   $("mic").addEventListener("click", () => { if (on) { rec.stop(); return; } try { rec.start(); on = true; $("mic").setAttribute("aria-pressed", "true"); } catch {} }); }
 
+/* ---------- appearance ---------- */
+const THEME_BG = { light: "#EFEBE1", dark: "#14100C" };
+function applyTheme(t) {
+  const root = document.documentElement;
+  if (t === "light" || t === "dark") root.setAttribute("data-theme", t); else root.removeAttribute("data-theme");
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => { m.content = THEME_BG[t] || ((m.media || "").includes("dark") ? THEME_BG.dark : THEME_BG.light); });
+  store.set("chop_theme", t);
+}
+applyTheme(store.get("chop_theme", "system"));
+
+/* ---------- loading ---------- */
+function hideLoader() { const l = $("loader"); if (l && !l.classList.contains("out")) { l.classList.add("out"); setTimeout(() => l.remove(), 400); } }
+let busyN = 0;
+function busy(title, sub) { busyN++; $("busy-t").textContent = title || "Working…"; $("busy-s").textContent = sub || ""; $("busy").classList.add("on"); let done = false; return () => { if (done) return; done = true; busyN = Math.max(0, busyN - 1); if (!busyN) $("busy").classList.remove("on"); }; }
+async function withBusy(title, fn, sub) { const end = busy(title, sub); try { return await fn(); } finally { end(); } }
+const copy = async (text, ok = "Copied") => { try { await navigator.clipboard.writeText(text); toast(ok); } catch { toast("Couldn't copy. Press and hold the text to copy it."); } };
+
+/* ---------- first-run welcome + guided tour ---------- */
+const SLIDES = [
+  ["chat-circle-text", "k", "Log food like you'd text a friend", "Type “284g cassava, 2 chicken patties”. Your AI reads it; Chop does every calculation from your saved labels."],
+  ["scales", "p", "Your day starts with a weigh-in", "Each morning, log your weight. It closes yesterday and starts today, so your days and your trend stay clean."],
+  ["sneaker-move", "c", "Steps and workouts count", "Apple Health sends your steps. Log anything your phone can't see, like swimming. Chop learns your real maintenance over time."],
+  ["sparkle", "f", "Bring your own AI", "Sign in with OpenRouter, add a free Gemini key, or keep chatting in ChatGPT or Claude. They all share one log."],
+];
+function showWelcome() {
+  const w = $("welcome"); clear(w); w.hidden = false;
+  const slides = h("div", { class: "slides" }, ...SLIDES.map(([ic, c, t, p]) => h("div", { class: "slide" }, h("div", { class: "art", style: `background:var(--${c}T);color:var(--${c}2)` }, icon(ic)), h("h1", { text: t }), h("p", { text: p }))));
+  const dots = h("div", { class: "dots" }, ...SLIDES.map((_, i) => h("i", { class: i ? "" : "on" })));
+  const next = h("button", { class: "btn k", text: "Next" });
+  const at = () => Math.round(slides.scrollLeft / slides.clientWidth);
+  const sync = () => { const i = at(); [...dots.children].forEach((d, j) => d.classList.toggle("on", j === i)); next.textContent = i === SLIDES.length - 1 ? "Show me around" : "Next"; };
+  slides.addEventListener("scroll", () => requestAnimationFrame(sync));
+  next.addEventListener("click", () => { const i = at(); if (i < SLIDES.length - 1) slides.scrollTo({ left: (i + 1) * slides.clientWidth, behavior: "smooth" }); else { w.hidden = true; startTour(); } });
+  w.append(slides, dots, h("div", { class: "bar" }, h("button", { class: "btn ghost", text: "Skip", onclick: () => { w.hidden = true; store.set("chop_tour_done", 1); } }), next));
+}
+const TOUR = [
+  { tab: "today", el: () => (!$("weighcard").hidden ? $("weighcard") : $("hero")), t: "Start here every morning", p: "Log your weight before you eat. It closes yesterday, opens today, and shows you how yesterday went." },
+  { tab: "today", el: () => $("hero"), t: "Your day at a glance", p: "The big number is what's left of your calorie goal. The rings are calories, protein, carbs and fat, filling as you log." },
+  { tab: "today", el: () => $("composer"), t: "Tell Chop what you ate", p: "Type or dictate it, or snap a nutrition label. You'll see a preview with every number before anything is saved." },
+  { tab: "today", el: () => $("movecard"), t: "Movement", p: "Steps arrive from Apple Health. Log a workout your phone missed and it counts toward your estimate." },
+  { tab: "today", el: () => $("foodcard"), t: "Fix anything", p: "Tap any item to change the amount or remove it. The totals update straight away." },
+  { tab: "foods", el: () => $("foodlib"), t: "Your foods and rates", p: "Every food you log is saved with its label rate. Send a new label photo and the rate updates from today; past days stay as they were." },
+  { tab: "trends", el: () => $("weightcard"), t: "Trends, not single days", p: "The line is your 7-day average. Your maintenance estimate sits below it, hidden until you choose to see it." },
+  { tab: "you", el: () => $("g-ai"), t: "Link your AI", p: "Pick who reads your messages: sign in with OpenRouter, add a free Gemini key, or chat from ChatGPT or Claude." },
+];
+let tourI = 0;
+function startTour() { tourI = 0; $("tour").hidden = false; showStep(); }
+function endTour() { $("tour").hidden = true; clear($("tour")); store.set("chop_tour_done", 1); go("today"); }
+function showStep() {
+  const st = TOUR[tourI], box = $("tour"); if (!st) return endTour();
+  if (S.tab !== st.tab) go(st.tab);
+  setTimeout(() => {
+    const el = st.el(); if (!el) { tourI++; return showStep(); }
+    el.scrollIntoView({ block: "center", behavior: "instant" in window ? "instant" : "auto" });
+    requestAnimationFrame(() => {
+      const r = el.getBoundingClientRect(), pad = 8, vh = window.innerHeight;
+      clear(box);
+      const hole = h("div", { class: "hole", style: `top:${r.top - pad}px;left:${r.left - pad}px;width:${r.width + pad * 2}px;height:${Math.min(r.height, vh * 0.6) + pad * 2}px` });
+      const last = tourI === TOUR.length - 1;
+      const tip = h("div", { class: "tip", role: "dialog", "aria-label": st.t },
+        h("div", { class: "sub", text: `${tourI + 1} of ${TOUR.length}` }), h("h3", { text: st.t }), h("p", { text: st.p }),
+        h("div", { class: "row between" }, h("button", { class: "btn ghost sm", text: "Skip", onclick: endTour }),
+          h("div", { class: "row", style: "gap:8px" }, tourI ? h("button", { class: "btn ghost sm", text: "Back", onclick: () => { tourI--; showStep(); } }) : "",
+            last ? h("button", { class: "btn k sm", text: "Link an AI", onclick: () => { endTour(); go("you"); linkAI(); } }) : h("button", { class: "btn k sm", text: "Next", onclick: () => { tourI++; showStep(); } }))));
+      box.append(hole, tip);
+      const below = r.bottom + pad + 16, th = tip.offsetHeight;
+      tip.style.top = (below + th < vh - 20 ? below : Math.max(16, r.top - pad - 16 - th)) + "px";
+    });
+  }, S.tab === st.tab ? 30 : 260);
+}
+window.addEventListener("resize", () => { if (!$("tour").hidden) showStep(); });
+
+/* ---------- Link an AI ---------- */
+const LOG_RULES = `How to log my food (follow these every time):
+1. Before logging anything, look the food up in my saved foods and use that exact rate. If it isn't saved, ask me for the nutrition label, or use a reputable source (USDA FoodData Central, or the FAO/INFOODS West African food table for Ghanaian dishes), tell me it's an estimate, and offer to save it.
+2. Never do the maths yourself. Give Chop the food and the amount (grams, or a count) and let it calculate.
+3. Chicken with bone: use the raw weight I give; Chop takes off the usual bone share unless I tell you the bone weight. If I air-fried it and mention drip, log the drip grams too.
+4. "Can I fit X?" or "How much X can I have?" means plan only. Don't log it.
+5. A number on its own, like 76.4, is my morning weigh-in. It closes yesterday: show yesterday's totals against my goal, the change in weight, and how the day compared with my estimated maintenance, in plain neutral words.
+6. If I send a new label for a food I've saved, update that food's rate (it applies from today; past days keep their numbers).
+7. After every log, reply with a short table (item, kcal, protein, carbs, fat), then what's left of my calorie goal. Only mention my ceiling once I'm past the goal. No extra commentary unless I ask.
+8. Workouts my phone can't see (swimming, football) get logged as activities. Talk about movement in steps and minutes, not calories burned.
+9. Only give my maintenance estimate when I ask, or when a day closes.
+10. Keep it neutral about food: no warnings, guilt or praise.
+11. If an amount is unclear (raw or cooked, how many grams), ask me one short question before logging.`;
+const CONNECT_PROMPT = (app) => `I use an app called Chop to track my food, weight and steps. I want to log my meals by chatting with you here in ${app}, and have them save to Chop.
+
+Chop gave me a private connector link. I'll paste it into the connector settings myself, so don't ask me to share it here.
+
+Please:
+1. Walk me through adding a custom connector in ${app}, one step at a time. Ask me which device I'm on and what I can see if anything doesn't match. Wait for me to say "done" before the next step. Authentication: none (the link already has my key in it). Name it "Chop".
+2. When it's added, check it works by reading my day from Chop and telling me what you see.
+3. Then help me save the rules below as custom instructions (or project instructions) so they apply in every chat. From now on, follow them whenever I tell you what I ate.
+
+${LOG_RULES}`;
+const KEY_STEPS = {
+  gemini: { name: "Google Gemini", note: "Free allowance, enough for personal logging.", url: "https://aistudio.google.com/apikey", steps: ["Open Google AI Studio and sign in with your Google account.", "Tap “Create API key” (pick any project if asked).", "Copy the key (it starts with AIza) and paste it below."] },
+  openai: { name: "OpenAI (ChatGPT)", note: "Pay as you go. Separate from a ChatGPT Plus subscription; needs a little prepaid credit.", url: "https://platform.openai.com/api-keys", steps: ["Open the OpenAI API keys page and sign in.", "Add a small amount of credit under Billing if you haven't.", "Tap “Create new secret key”, copy it, and paste it below."] },
+  anthropic: { name: "Anthropic (Claude)", note: "Pay as you go. Separate from a Claude Pro plan; needs a little prepaid credit.", url: "https://console.anthropic.com/settings/keys", steps: ["Open the Claude Console and sign in.", "Add a small amount of credit under Billing if you haven't.", "Tap “Create Key”, copy it, and paste it below."] },
+};
+const KEY_PROMPT = (name, url) => `I'm setting up an app called Chop and it needs an API key from ${name}. Walk me through getting one, step by step, on my phone. Start at ${url}. Wait for me after each step, and if I get stuck ask me what I can see on the screen. Don't ask me to share the key with you; I'll paste it into Chop myself. Keep each step short.`;
+const OR_PROMPT = `I'm setting up an app called Chop. It lets me sign in with OpenRouter so it can use an AI (like GPT, Gemini or Claude) to read what I eat. Explain briefly what OpenRouter is, then walk me through creating a free OpenRouter account, and tell me which free models are good for reading short text. Wait for me after each step. Don't ask me for any keys or passwords.`;
+
+function linkAI() {
+  const opt = (ic, c, title, sub, badge, fn) => h("button", { class: "opt", onclick: fn }, h("div", { class: "ic", style: `background:var(--${c}T);color:var(--${c}2)` }, icon(ic)), h("div", null, h("b", null, title, badge ? h("span", { class: "badge", text: badge }) : ""), h("div", { class: "t2", text: sub })), h("i", { class: "ph ph-caret-right muted" }));
+  openSheet("Link an AI", h("div", { style: "display:grid;gap:10px" },
+    h("div", { class: "sub", style: "margin-bottom:4px", text: "Your AI reads what you type and your label photos. Chop does all the maths, so switching AI never changes your numbers." }),
+    opt("sign-in", "k", "Sign in with OpenRouter", "One login, then pick GPT, Gemini, Claude or a free model. No keys to copy.", "Easiest", openRouterSheet),
+    opt("key", "p", "Use my own key", "Step-by-step for a free Gemini key, or OpenAI or Anthropic.", null, ownKeySheet),
+    opt("chats-circle", "c", "Keep chatting in ChatGPT or Claude", "Log from the AI app you already pay for. Chop shows up inside it.", null, inChatSheet)));
+}
+const back = () => h("button", { class: "backlink", onclick: linkAI }, icon("caret-left", "bold"), "All options");
+
+/* OpenRouter: OAuth with PKCE (openrouter.ai/docs/use-cases/oauth-pkce) */
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+async function startOpenRouter() {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48))), state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  store.set("chop_or", { verifier, state, at: Date.now() });
+  const cb = location.origin + location.pathname + "?or=1";
+  location.href = "https://openrouter.ai/auth?" + new URLSearchParams({ callback_url: cb, code_challenge: challenge, code_challenge_method: "S256", state, key_label: "Chop" });
+}
+async function finishOpenRouter() {
+  const q = new URLSearchParams(location.search); if (!q.get("or")) return;
+  history.replaceState(null, "", location.pathname + "#you"); S.tab = "you";
+  const saved = store.get("chop_or", null); store.set("chop_or", null);
+  const code = q.get("code");
+  if (!code) { toast("OpenRouter sign-in was cancelled."); return; }
+  if (!saved || (q.get("state") && q.get("state") !== saved.state)) { toast("That sign-in didn't match. Please try again."); return; }
+  try {
+    const r = await withBusy("Connecting OpenRouter…", () => api("/api/openrouter", { code, code_verifier: saved.verifier }), "This takes a few seconds");
+    await reload(); toast("OpenRouter connected"); modelPicker(r.id, r.model);
+  } catch (e) { showProblem("OpenRouter didn't connect", e.message); }
+}
+function openRouterSheet() {
+  openSheet("Sign in with OpenRouter", back(), h("div", { style: "display:grid;gap:14px" },
+    h("ol", { class: "steps" }, h("li", { text: "Tap Continue. OpenRouter opens; sign in or create a free account." }), h("li", { text: "Tap Authorize to let Chop use it." }), h("li", { text: "You come straight back here. Pick which AI you want (free ones are marked)." })),
+    h("div", { class: "sub", text: "Usage is billed to your own OpenRouter account. Free models cost nothing; you can add credit there later for the paid ones." }),
+    h("button", { class: "btn k", onclick: startOpenRouter }, icon("sign-in", "bold"), "Continue with OpenRouter"),
+    h("details", null, h("summary", { class: "sub", style: "cursor:pointer", text: "New to this? Let your AI explain it" }),
+      h("div", { class: "prompt", style: "margin-top:8px", text: OR_PROMPT }), h("button", { class: "btn ghost sm", style: "margin-top:8px", onclick: () => copy(OR_PROMPT, "Prompt copied. Paste it into ChatGPT, Claude or Gemini") }, icon("copy"), "Copy prompt"))));
+}
+let MODEL_CACHE = null;
+async function modelPicker(id, current) {
+  let free = true, q = "";
+  const list = h("div", { class: "mlist" }, h("div", { class: "row", style: "gap:10px;padding:16px" }, h("div", { class: "spin" }), h("span", { class: "sub", text: "Loading models…" })));
+  const draw = () => {
+    clear(list);
+    const rows = (MODEL_CACHE || []).filter((m) => (!free || m.free) && (!q || (m.name + " " + m.id).toLowerCase().includes(q))).slice(0, 120);
+    if (!rows.length) list.append(h("div", { class: "sub", style: "padding:14px", text: "No models match." }));
+    rows.forEach((m) => list.append(h("button", { class: "mrow", "aria-pressed": String(m.id === current), onclick: async () => { closeSheet(); await withBusy("Saving…", () => api("/api/providers", { id, model: m.id })); await reload(); toast(m.name + " selected"); } },
+      h("div", null, h("b", { text: m.name }), h("div", { class: "t2", text: m.id + (m.vision ? " · reads photos" : "") })), m.free ? h("span", { class: "badge", text: "Free" }) : h("span", { class: "t2", text: m.price }))));
+  };
+  const search = h("input", { placeholder: "Search GPT, Gemini, Claude…", "aria-label": "Search models" }); search.addEventListener("input", () => { q = search.value.trim().toLowerCase(); draw(); });
+  const tog = h("input", { type: "checkbox", checked: true, "aria-label": "Free only" }); tog.addEventListener("change", () => { free = tog.checked; draw(); });
+  openSheet("Pick your AI", h("div", { class: "sub", text: "Chop sends it your short food messages. A fast model is plenty; pick one that reads photos if you want label scanning." }),
+    h("div", { class: "row", style: "margin-top:10px;gap:10px" }, search, h("label", { class: "row", style: "gap:8px;flex:none;font-size:14px" }, h("span", { class: "switch" }, tog, h("span")), "Free")), list);
+  if (!MODEL_CACHE) {
+    try {
+      const j = await (await fetch("https://openrouter.ai/api/v1/models")).json();
+      MODEL_CACHE = (j.data || []).map((m) => { const p = +(m.pricing?.prompt || 0), c = +(m.pricing?.completion || 0); return { id: m.id, name: m.name || m.id, free: m.id.endsWith(":free") || (p === 0 && c === 0), vision: (m.architecture?.input_modalities || []).includes("image"), price: "$" + ((p * 400 + c * 150) * 1000).toFixed(2) + "/1k msgs" }; })
+        .sort((a, b) => { const top = (x) => /^(openai\/gpt|google\/gemini|anthropic\/claude)/.test(x.id) ? 0 : 1; return top(a) - top(b) || a.name.localeCompare(b.name); });
+    } catch { MODEL_CACHE = [{ id: "openrouter/auto", name: "Auto (OpenRouter picks)", free: false, vision: true, price: "varies" }]; }
+  }
+  draw();
+}
+
+/* Own key: step by step, or let an AI walk you through it */
+function ownKeySheet() {
+  let prov = "gemini";
+  const body = h("div", { style: "display:grid;gap:14px" });
+  const seg = h("div", { class: "seg", role: "group", "aria-label": "Provider" }, ...Object.keys(KEY_STEPS).map((k) => h("button", { "aria-pressed": String(k === prov), "data-k": k, text: k === "gemini" ? "Gemini (free)" : k === "openai" ? "OpenAI" : "Anthropic" })));
+  const draw = () => {
+    const k = KEY_STEPS[prov]; clear(body);
+    seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.k === prov)));
+    const key = h("input", { type: "password", autocomplete: "off", placeholder: "Paste your key", "aria-label": "API key" });
+    body.append(h("div", { class: "sub", text: k.note }),
+      h("ol", { class: "steps" }, ...k.steps.map((t) => h("li", { text: t }))),
+      h("a", { class: "btn ghost sm", href: k.url, target: "_blank", rel: "noopener", style: "text-decoration:none;justify-self:start" }, icon("arrow-square-out"), "Open " + k.name),
+      key,
+      h("button", { class: "btn k", onclick: async () => {
+        const v = key.value.trim(); if (v.length < 12) { toast("Paste the whole key"); return; }
+        closeSheet();
+        try { await withBusy("Linking " + k.name + "…", async () => { await api("/api/providers", { provider: prov, model: MODELS[prov], key: v }); await reload(); const p = (S.me?.providers || []).filter((x) => x.provider === prov).pop(); if (p) { const t = await api("/api/providers/test", { id: p.id }); if (!t.ok) throw new Error("Linked, but the test failed: " + t.error); } await reload(); }, "Checking it works"); toast(k.name + " linked and working"); }
+        catch (e) { showProblem("Almost there", e.message); }
+      } }, icon("link", "bold"), "Link and test"),
+      h("details", null, h("summary", { class: "sub", style: "cursor:pointer", text: "Prefer a guide? Let your AI walk you through it" }),
+        h("div", { class: "prompt", style: "margin-top:8px", text: KEY_PROMPT(k.name, k.url) }), h("button", { class: "btn ghost sm", style: "margin-top:8px", onclick: () => copy(KEY_PROMPT(k.name, k.url), "Prompt copied. Paste it into your AI") }, icon("copy"), "Copy prompt")));
+  };
+  seg.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { prov = b.dataset.k; draw(); } });
+  openSheet("Use my own key", back(), seg, h("div", { style: "height:12px" }), body); draw();
+}
+
+/* Use Chop inside ChatGPT or Claude: one-tap link + a setup prompt the AI follows */
+function inChatSheet() {
+  let app = "Claude";
+  const body = h("div", { style: "display:grid;gap:14px" });
+  const seg = h("div", { class: "seg", role: "group", "aria-label": "App" }, h("button", { "aria-pressed": "true", "data-a": "Claude", text: "Claude" }), h("button", { "aria-pressed": "false", "data-a": "ChatGPT", text: "ChatGPT" }));
+  const steps = { Claude: ["On claude.ai or the desktop app: Settings → Connectors → Add custom connector.", "Name: Chop. URL: paste your link. Leave authentication off (or OAuth fields blank). Add.", "Turn Chop on in a chat (the tools or connectors menu), then say “76.4” or “2 eggs and 150g rice”."],
+                  ChatGPT: ["On chatgpt.com: Settings → Apps & Connectors → Advanced settings, and turn on Developer mode.", "Back in Apps & Connectors, tap Create. Name: Chop. URL: paste your link. Authentication: none. Create.", "In a new chat, add Chop from the + menu, then tell it what you ate."] };
+  const draw = (link) => {
+    clear(body);
+    seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.a === app)));
+    body.append(h("div", { class: "sub", text: `Uses the ${app} plan you already have; no API key. Custom connectors need a plan that allows them.` }));
+    if (!link) body.append(h("button", { class: "btn k", onclick: async () => { try { const r = await withBusy("Making your private link…", () => api("/api/tokens", { name: app })); await reload(); draw(API() + "/mcp?key=" + r.token); } catch (e) { toast(e.message); } } }, icon("link", "bold"), "Make my " + app + " link"));
+    else body.append(h("div", { class: "code", text: link }), h("div", { class: "row", style: "gap:8px;flex-wrap:wrap" }, h("button", { class: "btn k sm", onclick: () => copy(link, "Link copied") }, icon("copy"), "Copy link")), h("div", { class: "flag", text: "Keep this link private. It logs straight into your account. You can revoke it under You → Connections." }));
+    body.append(h("div", { class: "sub", style: "font-weight:650;color:var(--ink);margin-top:4px", text: "Step by step" }), h("ol", { class: "steps" }, ...steps[app].map((t) => h("li", { text: t }))),
+      h("div", { class: "sub", style: "font-weight:650;color:var(--ink);margin-top:4px", text: "Or let " + app + " set it up with you" }),
+      h("div", { class: "sub", text: "Paste this prompt into " + app + ". It walks you through connecting, then saves Chop's logging rules so every chat logs the same way." }),
+      h("div", { class: "prompt", text: CONNECT_PROMPT(app) }), h("button", { class: "btn ghost sm", style: "justify-self:start", onclick: () => copy(CONNECT_PROMPT(app), "Prompt copied. Paste it into " + app) }, icon("copy"), "Copy setup prompt"));
+  };
+  seg.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { app = b.dataset.a; draw(); } });
+  openSheet("Chat in ChatGPT or Claude", back(), seg, h("div", { style: "height:12px" }), body); draw();
+}
+function showProblem(title, msg) {
+  const m = String(msg || "");
+  const hint = /PROVIDER_SECRET/.test(m) ? "The app owner still needs to add the encryption secret on the server. Your key wasn't saved." : /401|invalid|incorrect|API key/i.test(m) ? "The key looks wrong. Copy it again and paste the whole thing." : /402|credit|quota|billing/i.test(m) ? "That account has no credit left. Add credit there, or pick a free model." : "";
+  openSheet(title, h("div", { style: "display:grid;gap:12px" }, hint ? h("div", { text: hint }) : "", h("div", { class: "flag", text: m }), h("button", { class: "btn k", text: "OK", onclick: closeSheet })));
+}
+
 /* ---------- auth screen ---------- */
 let signup = false;
-function showAuth() { $("auth").hidden = false; $("app").hidden = true; $("tabbar").hidden = true; }
+function showAuth() { hideLoader(); $("auth").hidden = false; $("app").hidden = true; $("tabbar").hidden = true; }
 function showApp() { $("auth").hidden = true; $("app").hidden = false; $("tabbar").hidden = false; }
 $("a-mode").addEventListener("click", () => { signup = !signup; $("a-go").textContent = signup ? "Create account" : "Sign in"; $("a-mode").textContent = signup ? "Have an account? Sign in" : "New here? Create an account"; $("a-pass").autocomplete = signup ? "new-password" : "current-password"; });
 $("auth-form").addEventListener("submit", async (e) => {
@@ -564,7 +791,11 @@ async function start(sess) {
   session = sess; if (!session) { showAuth(); return; }
   showApp(); render();
   try { await reload(); } catch (e) { toast("Couldn't load your log: " + e.message); }
+  hideLoader();
+  await finishOpenRouter();
+  if (!store.get("chop_tour_done", 0)) showWelcome();
 }
+setTimeout(hideLoader, 9000);
 if (!initClient()) showAuth();
 else { sb.auth.onAuthStateChange((_ev, s) => { if ((s?.access_token || null) !== (session?.access_token || null)) start(s); }); sb.auth.getSession().then(({ data }) => start(data.session)); }
 }

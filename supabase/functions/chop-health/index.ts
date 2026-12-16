@@ -2,7 +2,7 @@
 //   POST /functions/v1/chop-health?key=fl_...   body: {"days":[{"date":"2026-12-15","steps":"8420"}, ...]}
 // 1) saves daily step totals from Apple Health;
 // 2) returns what Apple Health is still missing from Chop (each day's morning weight, and each finished day's
-//    calories and macros), and marks those as sent so nothing is ever written to Health twice.
+//    calories and macros); 3) on ?ack=1, marks what the shortcut confirms it wrote, so nothing is written twice or lost.
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -34,9 +34,24 @@ Deno.serve(async (req) => {
   const uid = (tok as { user_id: string }).user_id;
   await sb.from("api_tokens").update({ last_used_at: new Date().toISOString() }).eq("id", (tok as { id: number }).id);
 
-  // 1) steps
-  const body = (await req.json().catch(() => ({}))) as { days?: { date?: unknown; steps?: unknown }[] };
+  const body = (await req.json().catch(() => ({}))) as { days?: { date?: unknown; steps?: unknown }[]; health?: { date?: string; weight_kg?: number; kcal?: number }[] };
   const now = new Date().toISOString();
+
+  // 0) confirmation: after writing to Apple Health the shortcut calls ?ack=1&dates=2026-12-15,2026-12-16.
+  //    Only then are those days marked as sent, so a failed or half-finished run never loses anything.
+  if (url.searchParams.get("ack")) {
+    const dates = [...new Set(String(url.searchParams.get("dates") ?? "").split(/[,;\s]+/).map(isoDay).filter(Boolean))] as string[];
+    if (!dates.length) return json({ ok: true, confirmed: [] });
+    const { data: ds } = await sb.from("days").select("date,weight_start,closed,k").eq("user_id", uid).in("date", dates);
+    const rowsD = (ds ?? []) as { date: string; weight_start: number | null; closed: boolean; k: number }[];
+    const wD = rowsD.filter((d) => d.weight_start != null).map((d) => String(d.date).slice(0, 10));
+    const fD = rowsD.filter((d) => d.closed && Number(d.k) > 0).map((d) => String(d.date).slice(0, 10));
+    if (wD.length) await sb.from("days").update({ health_weight_at: now }).eq("user_id", uid).in("date", wD).is("health_weight_at", null);
+    if (fD.length) await sb.from("days").update({ health_food_at: now }).eq("user_id", uid).in("date", fD).is("health_food_at", null);
+    return json({ ok: true, confirmed: { weight: wD, food: fD } });
+  }
+
+  // 1) steps
   const rows = (Array.isArray(body.days) ? body.days : [])
     .map((d) => ({ date: isoDay(d.date), steps: parseFloat(String(d.steps ?? "").replace(/[^0-9.]/g, "")) }))
     .filter((r) => r.date && Number.isFinite(r.steps))
@@ -54,7 +69,6 @@ Deno.serve(async (req) => {
     if (d.closed && Number(d.k) > 0 && !d.health_food_at) { Object.assign(item, { kcal: r1(+d.k), protein: r1(+d.p), carbs: r1(+d.c), fat: r1(+d.f), food_date: `${date} 12:00` }); fDates.push(date); }
     if (item.weight_kg != null || item.kcal != null) health.push(item);
   }
-  if (wDates.length) await sb.from("days").update({ health_weight_at: now }).eq("user_id", uid).in("date", wDates);
-  if (fDates.length) await sb.from("days").update({ health_food_at: now }).eq("user_id", uid).in("date", fDates);
+  // Not marked here: the shortcut confirms with ?ack=1 after writing, so a failed run never loses anything.
   return json({ ok: true, days_synced, health });
 });

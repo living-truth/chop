@@ -9,6 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Chop">
 <title>Chop</title>
+<script>(function(){try{var t=JSON.parse(localStorage.getItem("chop_theme")||"null");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/duotone/style.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
@@ -27,7 +28,7 @@
   --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Inter","Segoe UI",Roboto,system-ui,sans-serif;
   --r-card:24px;--r-ctl:14px;
 }
-@media (prefers-color-scheme:dark){:root{
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   /* Dark: Golden hour matcha. Cocoa hero, tangerine calories, matcha protein, gold carbs, berry fat. */
   color-scheme:dark;
   --bg:#14100C;--card:#1F1812;--card2:#261E17;--hero:#35281D;--hero2:#42322A;--onhero:#FBEFDF;--onhero2:rgba(251,239,223,.62);
@@ -37,6 +38,16 @@
   --onk:#2B1407;--glow:rgba(255,138,61,.22);--kshadow:rgba(255,138,61,.4);--chart:#FF8A3D;--chart2:#C9921C;
   --glass:rgba(31,24,18,.72);--sh1:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.25);--sh2:0 2px 6px rgba(0,0,0,.35),0 18px 44px rgba(0,0,0,.45);
 }}
+:root[data-theme="dark"]{
+  /* Dark: Golden hour matcha. Cocoa hero, tangerine calories, matcha protein, gold carbs, berry fat. */
+  color-scheme:dark;
+  --bg:#14100C;--card:#1F1812;--card2:#261E17;--hero:#35281D;--hero2:#42322A;--onhero:#FBEFDF;--onhero2:rgba(251,239,223,.62);
+  --ink:#F3E7D7;--ink2:#D4C3AE;--mut:#A8957F;--line:rgba(243,231,215,.08);--line2:rgba(243,231,215,.16);
+  --k:#FF8A3D;--k2:#FFA766;--p:#9CC46B;--p2:#B5D98A;--c:#F5C150;--c2:#F7CF74;--f:#C77D98;--f2:#E09AB4;
+  --kT:rgba(255,138,61,.18);--pT:rgba(156,196,107,.18);--cT:rgba(245,193,80,.18);--fT:rgba(199,125,152,.2);
+  --onk:#2B1407;--glow:rgba(255,138,61,.22);--kshadow:rgba(255,138,61,.4);--chart:#FF8A3D;--chart2:#C9921C;
+  --glass:rgba(31,24,18,.72);--sh1:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.25);--sh2:0 2px 6px rgba(0,0,0,.35),0 18px 44px rgba(0,0,0,.45);
+}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 html,body{margin:0;background:var(--bg)}
@@ -206,7 +217,7 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
     <div class="hero-foot" id="hero-foot"></div>
   </div>
 
-  <div class="card composer">
+  <div class="card composer" id="composer">
     <label for="msg" class="sub" style="padding:0 6px;font-weight:600">What did you eat?</label>
     <textarea id="msg" rows="2" placeholder="284g cassava, 2 chicken patties, 35g stew"></textarea>
     <div id="partial" hidden></div>
@@ -220,7 +231,7 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
 
   <div class="card pv" id="pv" hidden></div>
 
-  <div class="card">
+  <div class="card" id="movecard">
     <div class="move">
       <div class="ic"><i class="ph-duotone ph-sneaker-move"></i></div>
       <div><div class="sub">Movement today</div><div class="row" style="gap:6px;align-items:baseline"><b class="num" id="steps">–</b><span class="sub" id="steps-l"></span></div></div>
@@ -232,7 +243,7 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
     </div>
   </div>
 
-  <div class="card">
+  <div class="card" id="foodcard">
     <div class="row between" style="margin-bottom:4px"><h2>Today's food</h2><span class="sub num" id="ecount"></span></div>
     <div id="entries"></div>
   </div>
@@ -245,7 +256,7 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
     <button class="icon-btn" id="fadd" aria-label="Add a food" style="background:var(--k);color:var(--onk)"><i class="ph-bold ph-plus"></i></button></div>
     <div class="seg" id="fseg" role="group" aria-label="Filter" style="margin-top:10px"><button data-f="all" aria-pressed="true">All</button><button data-f="label" aria-pressed="false">Labels</button><button data-f="est" aria-pressed="false">Estimates</button></div>
   </div>
-  <div class="card"><div id="flist"></div></div>
+  <div class="card" id="foodlib"><div id="flist"></div></div>
   <p class="sub" style="margin:0 6px">Your AI checks this list first. Send a label photo from Today when a product changes: the new rate applies from that day and past days keep their numbers.</p>
 </section>
 
@@ -274,7 +285,7 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
 .detail b{color:var(--ink);font-weight:600}
 </style>
 <section data-view="trends" class="stack" hidden>
-  <div class="card">
+  <div class="card" id="weightcard">
     <div class="row between" style="align-items:flex-start"><div class="sub">Morning weight</div>
     <div class="seg" id="range" role="group" aria-label="Chart range"><button data-r="14" aria-pressed="false">2W</button><button data-r="30" aria-pressed="true">1M</button><button data-r="all" aria-pressed="false">All</button></div></div>
     <div class="row" style="gap:8px;align-items:baseline;margin-top:2px"><span class="wbig num" id="w-big">–</span><span class="muted">kg</span></div>
@@ -312,6 +323,7 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
   <div class="group" id="g-ai"></div>
   <div class="group" id="g-connect"></div>
   <div class="group" id="g-health"></div>
+  <div class="group" id="g-look"></div>
   <div class="group"><div class="cell"><div class="ic" style="background:var(--fT);color:var(--f2)"><i class="ph-duotone ph-sign-out"></i></div><div class="grow"><b>Sign out</b><div class="t2" id="who"></div></div><button class="btn ghost sm" id="signout">Sign out</button></div></div>
 </section>
 </div>
@@ -338,6 +350,57 @@ nav.tabbar button[aria-current="page"]{background:var(--kT);color:var(--k2)}
 <div class="scrim" id="scrim"></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-h"></div>
 <div id="toast" role="status" aria-live="polite"></div>
+
+<style>
+.spin{width:26px;height:26px;border-radius:50%;border:3px solid var(--line2);border-top-color:var(--k2);animation:spin .75s linear infinite;flex:none}
+.btn .spin{width:18px;height:18px;border-width:2.5px;border-color:rgba(0,0,0,.15);border-top-color:currentColor}
+@keyframes spin{to{transform:rotate(360deg)}}
+#loader{position:fixed;inset:0;z-index:90;background:var(--bg);display:grid;place-items:center;transition:opacity .35s}
+#loader.out{opacity:0;pointer-events:none}
+#loader .mark{display:grid;justify-items:center;gap:14px}
+#loader .logo{width:84px;height:84px;border-radius:26px;background:linear-gradient(160deg,var(--hero),var(--hero2));display:grid;place-items:center;color:var(--k);font-size:46px;box-shadow:var(--sh2)}
+#loader b{font-size:22px;letter-spacing:-.02em}
+#busy{position:fixed;inset:0;z-index:80;display:grid;place-items:center;background:rgba(14,11,8,.42);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);opacity:0;pointer-events:none;transition:opacity .2s}
+#busy.on{opacity:1;pointer-events:auto}
+#busy .box{background:var(--card);border-radius:22px;padding:22px 24px;display:flex;align-items:center;gap:14px;box-shadow:var(--sh2);max-width:320px;margin:0 20px;font-weight:600}
+#busy .box .sub{font-weight:500;margin-top:2px}
+#welcome{position:fixed;inset:0;z-index:70;background:var(--bg);display:flex;flex-direction:column;padding:calc(env(safe-area-inset-top) + 18px) 0 calc(env(safe-area-inset-bottom) + 22px)}
+#welcome .slides{flex:1;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
+#welcome .slides::-webkit-scrollbar{display:none}
+#welcome .slide{flex:0 0 100%;scroll-snap-align:center;display:grid;align-content:center;justify-items:center;text-align:center;padding:0 32px;gap:14px}
+#welcome .art{width:150px;height:150px;border-radius:44px;display:grid;place-items:center;font-size:78px;box-shadow:var(--sh2);margin-bottom:12px}
+#welcome h1{font-size:30px;letter-spacing:-.03em;line-height:1.1;margin:0;max-width:340px}
+#welcome p{font-size:16px;color:var(--ink2);max-width:340px;margin:0;line-height:1.45}
+#welcome .dots{display:flex;gap:7px;justify-content:center;margin:10px 0 18px}
+#welcome .dots i{width:7px;height:7px;border-radius:999px;background:var(--line2);transition:all .25s}
+#welcome .dots i.on{width:22px;background:var(--k2)}
+#welcome .bar{display:grid;grid-template-columns:auto 1fr;gap:10px;padding:0 22px;max-width:520px;width:100%;margin:0 auto}
+#tour{position:fixed;inset:0;z-index:65}
+#tour .hole{position:fixed;border-radius:26px;box-shadow:0 0 0 9999px rgba(12,10,8,.64);transition:all .38s cubic-bezier(.2,.9,.25,1);pointer-events:none}
+#tour .tip{position:fixed;left:14px;right:14px;max-width:460px;margin:0 auto;background:var(--card);color:var(--ink);border-radius:24px;padding:18px 18px 14px;box-shadow:var(--sh2);transition:top .38s cubic-bezier(.2,.9,.25,1)}
+#tour .tip h3{margin:2px 0 6px;font-size:18px;letter-spacing:-.01em}
+#tour .tip p{margin:0;color:var(--ink2);font-size:14.5px;line-height:1.45}
+#tour .tip .row{margin-top:14px}
+.opt{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;width:100%;text-align:left;padding:14px;border-radius:18px;border:1px solid var(--line2);background:var(--card);color:inherit;cursor:pointer;font:inherit}
+.opt .ic{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;font-size:23px}
+.opt b{font-size:15.5px}
+.opt .t2{font-size:13px;color:var(--mut);margin-top:2px;line-height:1.35}
+.badge{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--kT);color:var(--k2);margin-left:6px;vertical-align:2px}
+ol.steps{margin:0;padding:0;list-style:none;counter-reset:s;display:grid;gap:10px}
+ol.steps li{counter-increment:s;display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start;font-size:14.5px;line-height:1.45}
+ol.steps li::before{content:counter(s);width:28px;height:28px;border-radius:50%;background:var(--card2);display:grid;place-items:center;font-weight:700;font-size:13px}
+.prompt{font-size:13px;line-height:1.45;background:var(--card2);border-radius:14px;padding:12px;max-height:180px;overflow:auto;white-space:pre-wrap}
+.mlist{display:grid;gap:2px;max-height:52svh;overflow:auto;margin-top:10px}
+.mrow{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;text-align:left;padding:11px 12px;border-radius:14px;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+.mrow:hover,.mrow[aria-pressed="true"]{background:var(--card2)}
+.mrow .t2{font-size:12px;color:var(--mut)}
+.backlink{border:0;background:none;color:var(--k2);font:inherit;font-weight:650;padding:0;cursor:pointer;display:inline-flex;gap:6px;align-items:center;margin-bottom:10px}
+</style>
+<div id="loader" aria-live="polite"><div class="mark"><div class="logo"><i class="ph-duotone ph-sun-horizon"></i></div><b>Chop</b><div class="spin"></div></div></div>
+<div id="busy" role="alertdialog" aria-live="assertive" aria-busy="true"><div class="box"><div class="spin"></div><div><div id="busy-t">Working…</div><div class="sub" id="busy-s"></div></div></div></div>
+<div id="welcome" hidden></div>
+<div id="tour" hidden></div>
+
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script src="config.js?v=1797424734"></script>
