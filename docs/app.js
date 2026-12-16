@@ -47,6 +47,7 @@ const rateText = (f) => (f.basis === "unit" ? "per " + (f.unit || "unit") : "per
 
 /* ---------- Apple Health (one shortcut: "Chop Health") ---------- */
 const HS = "Chop Health", HKEY = "iPhone Health";
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const runShortcut = (text, back = "today") => "shortcuts://x-callback-url/run-shortcut?name=" + encodeURIComponent(HS) + "&input=text&text=" + encodeURIComponent(text || "{}") + "&x-success=" + encodeURIComponent(location.href.split("#")[0] + "#" + back);
 async function connectHealth() {
   try {
@@ -118,10 +119,10 @@ function renderToday() {
       calm || !ce ? h("span") : h("span", { class: "num" }, t.k > g.k ? (t.k <= ce ? h("b", { text: fmt(ce - t.k) }) : h("b", { text: fmt(t.k - ce) })) : "Ceiling ", t.k > g.k ? (t.k <= ce ? " to your ceiling" : " past your ceiling") : h("b", { text: fmt(ce) })));
   }
   // movement
-  const m = S.move || {}; $("steps").textContent = m.steps == null ? "–" : fmt(m.steps); $("steps-l").textContent = m.steps == null ? "Sync Apple Health to see steps" : "steps";
+  const m = S.move || {}; $("steps").textContent = m.steps == null ? "–" : fmt(m.steps); $("steps-l").textContent = m.steps == null ? (IS_IOS ? "Sync Apple Health to see steps" : "Steps arrive from your iPhone") : "steps";
   const w = $("workouts"); clear(w);
   (m.workouts || []).forEach((x) => w.append(h("span", { class: "chip" }, icon("barbell"), `${String(x.type).replace("_", " ")} · ${fmt(x.minutes)} min`, x.source === "manual" ? h("button", { "aria-label": "Remove " + x.type, style: "border:0;background:none;padding:0 0 0 4px;color:var(--mut);cursor:pointer", onclick: () => act(() => tool("delete_activity", { id: x.id }), "Removed") }, icon("x", "bold")) : null)));
-  $("sync-health").href = runShortcut(null, "today");
+  $("sync-health").href = runShortcut(null, "today"); $("sync-health").hidden = !IS_IOS; $("sync-health").parentElement.style.gridTemplateColumns = IS_IOS ? "1fr 1fr" : "1fr";
   // entries
   const en = $("entries"); clear(en);
   if (!d) { $("ecount").textContent = ""; en.append(h("div", { class: "empty" }, icon("sun-horizon"), "Your day starts with a weigh-in.")); return; }
@@ -481,14 +482,33 @@ function renderYou() {
   g = $("g-health"); clear(g);
   g.append(h("h3", { text: "Apple Health" }));
   const hk = (me.tokens || []).find((t) => t.name === HKEY);
-  if (hk && hk.last_used_at) {
+  const connected = hk && hk.last_used_at;
+  if (!IS_IOS) {
+    g.append(connected
+      ? cell("heartbeat", "p", "Connected through your iPhone", "Last synced " + shortD(hk.last_used_at) + ". Your iPhone brings steps in and sends weight and finished days to Apple Health, so there's nothing to do here.")
+      : cell("device-mobile", "k", "Set up on your iPhone", "Apple Health only lives on iPhone. Open Chop there (same account): You → Apple Health → Add, then Connect. Anything you log here syncs to Health from the phone."));
+    return;
+  }
+  if (connected) {
     g.append(cell("heartbeat", "p", "Connected", "Last synced " + shortD(hk.last_used_at) + ". Steps come in; weight and finished days go to Health.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: runShortcut(null, "you") }, "Sync now")),
+      cell("clock-clockwise", "k", "Make it automatic", "Sync every night without opening Chop", h("i", { class: "ph ph-caret-right muted" }), automationSheet),
       cell("arrows-clockwise", "f", "Reconnect", "If syncing stops working", h("button", { class: "btn ghost sm", text: "Reconnect", onclick: connectHealth })));
   } else {
     g.append(h("div", { class: "cell", style: "display:block" }, h("div", { class: "sub", text: "Lets Chop read your daily steps (for the maintenance estimate) and save your weight and food to Apple Health. Two taps:" })),
       cell("download-simple", "k", "1. Add the Chop Health shortcut", "Opens the Shortcuts app. Tap Add Shortcut.", CFG.healthShortcutUrl ? h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthShortcutUrl, target: "_blank" }, "Add") : h("span", { class: "sub", text: "Coming soon" })),
       cell("link", "p", "2. Connect", hk ? "Not connected yet: the shortcut ran but didn't finish linking. Tap Connect to try again." : "Chop opens the shortcut once to link it. Tap Allow when iPhone asks about Health.", h("button", { class: "btn k sm", text: hk ? "Try again" : "Connect", onclick: connectHealth })));
   }
+}
+function automationSheet() {
+  openSheet("Make it automatic", h("div", { style: "display:grid;gap:14px" },
+    h("div", { class: "sub", text: "One-time setup on this iPhone. After this, your steps, weight and food stay in sync every night, even if you only log from your laptop or another AI." }),
+    h("ol", { class: "steps" },
+      h("li", { text: "Open the Shortcuts app and tap Automation at the bottom." }),
+      h("li", { text: "Tap + (New Automation), then Time of Day." }),
+      h("li", { text: "Set 23:55, Daily, and choose Run Immediately. Tap Next." }),
+      h("li", { text: "Pick Chop Health from your shortcuts. Done." })),
+    h("div", { class: "sub", text: "Optional: add a second one around 09:00 so your weigh-in reaches Health in the morning." }),
+    h("a", { class: "btn k", href: "shortcuts://", style: "text-decoration:none" }, icon("arrow-square-out"), "Open Shortcuts")));
 }
 function targetsSheet() {
   const p = P();
@@ -648,9 +668,9 @@ Please:
 
 ${LOG_RULES}`;
 const KEY_STEPS = {
-  gemini: { name: "Google Gemini", note: "Free allowance, enough for personal logging.", url: "https://aistudio.google.com/apikey", steps: ["Open Google AI Studio and sign in with your Google account.", "Tap “Create API key” (pick any project if asked).", "Copy the key (it starts with AIza) and paste it below."] },
-  openai: { name: "OpenAI (ChatGPT)", note: "Pay as you go. Separate from a ChatGPT Plus subscription; needs a little prepaid credit.", url: "https://platform.openai.com/api-keys", steps: ["Open the OpenAI API keys page and sign in.", "Add a small amount of credit under Billing if you haven't.", "Tap “Create new secret key”, copy it, and paste it below."] },
-  anthropic: { name: "Anthropic (Claude)", note: "Pay as you go. Separate from a Claude Pro plan; needs a little prepaid credit.", url: "https://console.anthropic.com/settings/keys", steps: ["Open the Claude Console and sign in.", "Add a small amount of credit under Billing if you haven't.", "Tap “Create Key”, copy it, and paste it below."] },
+  gemini: { name: "Google Gemini", site: "Google AI Studio", note: "Free allowance, enough for personal logging.", url: "https://aistudio.google.com/apikey", steps: ["Open Google AI Studio and sign in with your Google account.", "Tap “Create API key” (pick any project if asked).", "Copy the key (it starts with AIza) and paste it below."] },
+  openai: { name: "OpenAI (ChatGPT)", site: "OpenAI API keys", note: "Pay as you go. Separate from a ChatGPT Plus subscription; needs a little prepaid credit.", url: "https://platform.openai.com/api-keys", steps: ["Open the OpenAI API keys page and sign in.", "Add a small amount of credit under Billing if you haven't.", "Tap “Create new secret key”, copy it, and paste it below."] },
+  anthropic: { name: "Anthropic (Claude)", site: "Claude Console", note: "Pay as you go. Separate from a Claude Pro plan; needs a little prepaid credit.", url: "https://console.anthropic.com/settings/keys", steps: ["Open the Claude Console and sign in.", "Add a small amount of credit under Billing if you haven't.", "Tap “Create Key”, copy it, and paste it below."] },
 };
 const KEY_PROMPT = (name, url) => `I'm setting up an app called Chop and it needs an API key from ${name}. Walk me through getting one, step by step, on my phone. Start at ${url}. Wait for me after each step, and if I get stuck ask me what I can see on the screen. Don't ask me to share the key with you; I'll paste it into Chop myself. Keep each step short.`;
 const OR_PROMPT = `I'm setting up an app called Chop. It lets me sign in with OpenRouter so it can use an AI (like GPT, Gemini or Claude) to read what I eat. Explain briefly what OpenRouter is, then walk me through creating a free OpenRouter account, and tell me which free models are good for reading short text. Wait for me after each step. Don't ask me for any keys or passwords.`;
@@ -730,7 +750,7 @@ function ownKeySheet() {
     const key = h("input", { type: "password", autocomplete: "off", placeholder: "Paste your key", "aria-label": "API key" });
     body.append(h("div", { class: "sub", text: k.note }),
       h("ol", { class: "steps" }, ...k.steps.map((t) => h("li", { text: t }))),
-      h("a", { class: "btn ghost sm", href: k.url, target: "_blank", rel: "noopener", style: "text-decoration:none;justify-self:start" }, icon("arrow-square-out"), "Open " + k.name),
+      h("a", { class: "btn ghost sm", href: k.url, target: "_blank", rel: "noopener", style: "text-decoration:none;justify-self:start" }, icon("arrow-square-out"), "Open " + k.site),
       key,
       h("button", { class: "btn k", onclick: async () => {
         const v = key.value.trim(); if (v.length < 12) { toast("Paste the whole key"); return; }

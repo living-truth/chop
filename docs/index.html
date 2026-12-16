@@ -9,6 +9,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Chop">
 <title>Chop</title>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="manifest" href="manifest.webmanifest">
 <script>(function(){try{var t=JSON.parse(localStorage.getItem("chop_theme")||"null");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/duotone/style.css">
@@ -311,7 +314,7 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
 .cell:first-of-type{border-top:0}
 .cell .ic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-size:19px;flex:none}
 .cell .grow{flex:1;min-width:0}
-.cell .t2{font-size:12.5px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cell .t2{font-size:12.5px;color:var(--mut);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;line-height:1.4;overflow-wrap:anywhere}
 .g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .g4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:var(--card2);border-radius:12px;padding:10px 12px;overflow-wrap:anywhere;user-select:all}
@@ -394,7 +397,7 @@ ol.steps li::before{content:counter(s);width:28px;height:28px;border-radius:50%;
 .mrow{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;text-align:left;padding:11px 12px;border-radius:14px;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
 .mrow:hover,.mrow[aria-pressed="true"]{background:var(--card2)}
 .mrow .t2{font-size:12px;color:var(--mut)}
-.backlink{border:0;background:none;color:var(--k2);font:inherit;font-weight:650;padding:0;cursor:pointer;display:inline-flex;gap:6px;align-items:center;margin-bottom:10px}
+.backlink{border:0;background:none;color:var(--k2);font:inherit;font-weight:650;padding:0;cursor:pointer;display:flex;gap:6px;align-items:center;margin:0 0 12px}
 </style>
 <div id="loader" aria-live="polite"><div class="mark"><div class="logo"><i class="ph-duotone ph-sun-horizon"></i></div><b>Chop</b><div class="spin"></div></div></div>
 <div id="busy" role="alertdialog" aria-live="assertive" aria-busy="true"><div class="box"><div class="spin"></div><div><div id="busy-t">Working…</div><div class="sub" id="busy-s"></div></div></div></div>
@@ -403,7 +406,7 @@ ol.steps li::before{content:counter(s);width:28px;height:28px;border-radius:50%;
 
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
-<script src="config.js?v=1797427653"></script>
-<script src="app.js?v=1797427653"></script>
+<script src="config.js?v=1797434396"></script>
+<script src="app.js?v=1797434396"></script>
 </body>
 </html>
