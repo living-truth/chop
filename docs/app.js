@@ -45,6 +45,16 @@ const weights = () => S.days.filter((r) => r.weight_start).map((r) => ({ date: S
 const foodById = (id) => S.foods.find((f) => f.id === id) || null;
 const rateText = (f) => (f.basis === "unit" ? "per " + (f.unit || "unit") : "per " + fmt(f.per || 100) + "g") + " · " + fmt(f.k) + " kcal · P " + fmt(f.p, 1) + " · C " + fmt(f.c, 1) + " · F " + fmt(f.f, 1);
 
+/* ---------- Apple Health (one shortcut: "Chop Health") ---------- */
+const HS = "Chop Health", HKEY = "iPhone Health";
+const runShortcut = (text, back = "today") => "shortcuts://x-callback-url/run-shortcut?name=" + encodeURIComponent(HS) + (text ? "&input=text&text=" + encodeURIComponent(text) : "") + "&x-success=" + encodeURIComponent(location.href.split("#")[0] + "#" + back);
+async function connectHealth() {
+  try {
+    for (const t of (S.me?.tokens || []).filter((t) => t.name === HKEY)) await api("/api/tokens/delete", { id: t.id });
+    const r = await api("/api/tokens", { name: HKEY });
+    location.href = runShortcut("SETUP:" + r.token, "you");
+  } catch (e) { toast(e.message); }
+}
 async function reload() {
   const [days, foods, today, me] = await Promise.all([tool("get_history", { days: 400, entries: true }), tool("search_foods", {}), tool("get_today", {}), api("/api/me")]);
   S.days = days.map((d) => ({ ...d, date: String(d.date).slice(0, 10) })).sort((a, b) => (a.date < b.date ? -1 : 1));
@@ -109,7 +119,7 @@ function renderToday() {
   const m = S.move || {}; $("steps").textContent = m.steps == null ? "–" : fmt(m.steps); $("steps-l").textContent = m.steps == null ? "Sync Apple Health to see steps" : "steps";
   const w = $("workouts"); clear(w);
   (m.workouts || []).forEach((x) => w.append(h("span", { class: "chip" }, icon("barbell"), `${String(x.type).replace("_", " ")} · ${fmt(x.minutes)} min`, x.source === "manual" ? h("button", { "aria-label": "Remove " + x.type, style: "border:0;background:none;padding:0 0 0 4px;color:var(--mut);cursor:pointer", onclick: () => act(() => tool("delete_activity", { id: x.id }), "Removed") }, icon("x", "bold")) : null)));
-  $("sync-health").href = "shortcuts://x-callback-url/run-shortcut?name=" + encodeURIComponent("Food Log Sync") + "&x-success=" + encodeURIComponent(location.href.split("#")[0] + "#today");
+  $("sync-health").href = runShortcut(null, "today");
   // entries
   const en = $("entries"); clear(en);
   if (!d) { $("ecount").textContent = ""; en.append(h("div", { class: "empty" }, icon("sun-horizon"), "Your day starts with a weigh-in.")); return; }
@@ -249,7 +259,7 @@ async function weighIn(kg) {
   try {
     const r = await tool("weigh_in", { kg }); hidePv(); $("msg").value = ""; $("w-kg").value = ""; await reload();
     const cd = r.closed_day; const payload = { weight_kg: kg }; if (cd) Object.assign(payload, { kcal: cd.eaten.k, protein: cd.eaten.p, carbs: cd.eaten.c, fat: cd.eaten.f, date: cd.date });
-    if (/iPhone|iPad/.test(navigator.userAgent)) { const pv = $("pv"); clear(pv); pv.hidden = false; pv.append(h("div", { class: "row between" }, h("div", null, h("b", { text: "Weigh-in logged" }), h("div", { class: "sub", text: "Also save it" + (cd ? " and yesterday's food" : "") + " to Apple Health?" })), h("a", { class: "btn ghost sm", style: "text-decoration:none", href: "shortcuts://x-callback-url/run-shortcut?name=" + encodeURIComponent("Food Log Save") + "&input=text&text=" + encodeURIComponent(JSON.stringify(payload)) + "&x-success=" + encodeURIComponent(location.href.split("#")[0] + "#today"), onclick: () => setTimeout(hidePv, 500) }, icon("heartbeat"), "Save"))); }
+    if (/iPhone|iPad/.test(navigator.userAgent)) { const pv = $("pv"); clear(pv); pv.hidden = false; pv.append(h("div", { class: "row between" }, h("div", null, h("b", { text: "Weigh-in logged" }), h("div", { class: "sub", text: "Also save it" + (cd ? " and yesterday's food" : "") + " to Apple Health?" })), h("a", { class: "btn ghost sm", style: "text-decoration:none", href: runShortcut(JSON.stringify(payload), "today"), onclick: () => setTimeout(hidePv, 500) }, icon("heartbeat"), "Save"))); }
     else toast("Weigh-in logged");
   } catch (e) { toast(e.message); }
 }
@@ -447,7 +457,16 @@ function renderYou() {
   }));
   // health
   g = $("g-health"); clear(g);
-  g.append(h("h3", { text: "Apple Health" }), cell("heartbeat", "f", "Sync steps, weight and workouts", "Uses two iPhone Shortcuts with a connection key. Setup steps are in the guide.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: "shortcuts://x-callback-url/run-shortcut?name=" + encodeURIComponent("Food Log Sync") + "&x-success=" + encodeURIComponent(location.href.split("#")[0] + "#you") }, "Sync now")));
+  g.append(h("h3", { text: "Apple Health" }));
+  const hk = (me.tokens || []).find((t) => t.name === HKEY);
+  if (hk && hk.last_used_at) {
+    g.append(cell("heartbeat", "p", "Connected", "Steps last synced " + shortD(hk.last_used_at) + ". Syncs each time you weigh in.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: runShortcut(null, "you") }, "Sync now")),
+      cell("arrows-clockwise", "f", "Reconnect", "If syncing stops working", h("button", { class: "btn ghost sm", text: "Reconnect", onclick: connectHealth })));
+  } else {
+    g.append(h("div", { class: "cell", style: "display:block" }, h("div", { class: "sub", text: "Lets Chop read your daily steps (for the maintenance estimate) and save your weight and food to Apple Health. Two taps:" })),
+      cell("download-simple", "k", "1. Add the Chop Health shortcut", "Opens the Shortcuts app. Tap Add Shortcut.", CFG.healthShortcutUrl ? h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthShortcutUrl, target: "_blank" }, "Add") : h("span", { class: "sub", text: "Coming soon" })),
+      cell("link", "p", "2. Connect", "Chop opens the shortcut once to link it. Tap Allow when iPhone asks about Health.", h("button", { class: "btn k sm", text: "Connect", onclick: connectHealth })));
+  }
 }
 function targetsSheet() {
   const p = P();
