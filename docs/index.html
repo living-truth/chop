@@ -187,8 +187,15 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
 .move .ic{width:54px;height:54px;border-radius:18px;background:var(--pT);color:var(--p2);display:grid;place-items:center;font-size:28px}
 .move b{font-size:24px;letter-spacing:-.02em}
 .wk{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.weighcard{background:linear-gradient(160deg,var(--hero),var(--hero2));color:var(--onhero);box-shadow:var(--sh2)}
+.weighcard .sub{color:var(--onhero2)}
+.weighcard h2{margin:4px 0 2px;font-size:24px;letter-spacing:-.02em}
+.weighcard .wrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;margin-top:14px}
+.weighcard input{font-size:22px;font-weight:600;text-align:center;background:rgba(255,255,255,.1);color:var(--onhero);border:1px solid rgba(255,255,255,.18)}
+.weighcard input::placeholder{color:var(--onhero2)}
 </style>
 <section data-view="today" class="stack">
+  <div class="card weighcard" id="weighcard" hidden></div>
   <div class="card recap" id="recap" hidden></div>
 
   <div class="hero" id="hero">
@@ -333,7 +340,7 @@ nav.tabbar button[aria-current="page"]{background:var(--kT);color:var(--k2)}
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
-<script src="config.js?v=1797423018"></script>
-<script src="app.js?v=1797423018"></script>
+<script src="config.js?v=1797423948"></script>
+<script src="app.js?v=1797423948"></script>
 </body>
 </html>

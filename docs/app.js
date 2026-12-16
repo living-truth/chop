@@ -101,6 +101,7 @@ function renderToday() {
   const d = openDay(), calm = !!P().calm_mode;
   document.body.classList.toggle("calm", calm);
   $("pre").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  renderWeighCard(d);
   renderRecap();
   const rg = $("rings"), lg = $("legend"), ft = $("hero-foot"); clear(rg); clear(lg); clear(ft);
   if (!d) {
@@ -113,7 +114,7 @@ function renderToday() {
     for (const [k, l, e, gg] of [["p", "Protein", t.p, g.p], ["c", "Carbs", t.c, g.c], ["f", "Fat", t.f, g.f]])
       lg.append(h("div", { class: "lg" }, h("i", { style: `background:var(--${k})` }), h("b", { text: l }), calm ? h("span", { text: Math.round(Math.min(e / gg, 9.99) * 100) + "%" }) : h("span", { class: "num", text: `${fmt(e)} / ${fmt(gg)}g` })));
     const ce = P().ceiling;
-    ft.append(h("span", null, d.weight_start ? h("b", { class: "num", text: fmt(d.weight_start, 2) + " kg" }) : "No weigh-in", " this morning"),
+    ft.append(d.date !== todayStr() ? h("span", null, "Still open: ", h("b", { text: wk(d.date) + " " + shortD(d.date) })) : h("span", null, d.weight_start ? h("b", { class: "num", text: fmt(d.weight_start, 2) + " kg" }) : "No weigh-in", " this morning"),
       calm || !ce ? h("span") : h("span", { class: "num" }, t.k > g.k ? (t.k <= ce ? h("b", { text: fmt(ce - t.k) }) : h("b", { text: fmt(t.k - ce) })) : "Ceiling ", t.k > g.k ? (t.k <= ce ? " to your ceiling" : " past your ceiling") : h("b", { text: fmt(ce) })));
   }
   // movement
@@ -133,11 +134,24 @@ function renderToday() {
   });
   if (list.length > 8) en.append(h("button", { class: "btn ghost sm", style: "margin-top:8px;width:100%", text: S.all ? "Show fewer" : "Show all " + list.length, onclick: () => { S.all = !S.all; renderToday(); } }));
 }
+// First thing on Today when today hasn't started: the morning weigh-in (it closes the previous day and opens today).
+function renderWeighCard(d) {
+  const box = $("weighcard"); clear(box);
+  const today = todayStr();
+  if (d && d.date === today) { box.hidden = true; return; }
+  box.hidden = false;
+  const inp = h("input", { id: "wc-kg", type: "text", inputmode: "decimal", placeholder: "e.g. 76.40", "aria-label": "Morning weight in kg", autocomplete: "off" });
+  const go = () => { const kg = num(inp.value); if (kg == null || kg < 25 || kg > 300) { toast("Enter your weight in kg"); return; } weighIn(kg); };
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  box.append(h("div", { class: "sub", text: "Good morning" }), h("h2", { text: "Start today with your weigh\u2011in" }),
+    h("div", { class: "sub", text: d ? "Logging it closes " + wk(d.date) + " " + shortD(d.date) + " and opens today." : "Logging it opens today." }),
+    h("div", { class: "wrow" }, inp, h("button", { class: "btn k", text: "Log", onclick: go })));
+}
 function renderRecap() {
   const box = $("recap"); clear(box);
   const closed = S.days.filter((d) => d.closed); const last = closed[closed.length - 1];
   const od = openDay();
-  if (!last || !od || store.get("chop_recap_seen", "") === last.date || last.date < shortAgo(2)) { box.hidden = true; return; }
+  if (!last || !od || od.date !== todayStr() || store.get("chop_recap_seen", "") === last.date || last.date < shortAgo(2)) { box.hidden = true; return; }
   const t = totals(last), g = targetsOf(last), est = last.est_out != null ? +last.est_out : null, diff = est != null ? Math.round((t.k - est) / 10) * 10 : null;
   const wch = last.weight_start && od.weight_start ? r1((od.weight_start - last.weight_start) * 100) / 100 : null;
   box.hidden = false;
@@ -147,7 +161,7 @@ function renderRecap() {
       h("div", null, h("b", { class: "num", text: fmt(t.k) }), h("span", { text: "eaten, goal " + fmt(g.k) })),
       h("div", null, h("b", { class: "num", text: diff == null ? "–" : (diff > 0 ? "+" : "") + fmt(diff) }), h("span", { text: diff == null ? "no estimate yet" : diff >= 0 ? "above est. maintenance" : "below est. maintenance" })),
       h("div", null, h("b", { class: "num", text: wch == null ? "–" : (wch > 0 ? "+" : "") + wch.toFixed(2) }), h("span", { text: "kg overnight" }))),
-    est != null ? h("div", { class: "sub", style: "margin-top:10px" }, "Estimated maintenance that day: ", h("b", { class: "num", text: "~" + fmt(est) }), " kcal. One day is noise; the trend is what counts.") : null);
+    est != null ? h("div", { class: "sub", style: "margin-top:10px" }, "Estimated maintenance that day: ", h("b", { class: "num", text: "~" + fmt(est) }), " kcal. One day is noise; the trend is what counts.") : "");
 }
 function shortAgo(n) { const d = new Date(); d.setDate(d.getDate() - n); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
 
