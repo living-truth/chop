@@ -437,11 +437,13 @@ function renderYou() {
   g = $("g-connect"); clear(g);
   g.append(h("h3", { text: "Chat with your log from other apps" }), h("div", { class: "cell" }, h("div", { class: "grow sub", text: "Make a key for each app (Claude, ChatGPT, Gemini, the iPhone Shortcuts). They all share this account's log, so when one runs out you carry on in another." })));
   if (S.newToken) g.append(h("div", { class: "cell", style: "display:block" }, h("b", { text: "Copy now, it's only shown once" }), h("div", { class: "sub", style: "margin:8px 0 4px", text: "Connector address (Claude, ChatGPT, Gemini)" }), h("div", { class: "code", text: API() + "/mcp?key=" + S.newToken }), h("div", { class: "sub", style: "margin:8px 0 4px", text: "Key on its own (Shortcuts, custom GPT header x-api-key)" }), h("div", { class: "code", text: S.newToken }),
-    h("button", { class: "btn ghost sm", style: "margin-top:10px", onclick: async () => { try { await navigator.clipboard.writeText(API() + "/mcp?key=" + S.newToken); toast("Copied"); } catch { toast("Select the text to copy it"); } } }, icon("copy"), "Copy address")));
+    h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:10px" },
+      h("button", { class: "btn k sm", onclick: async () => { try { await navigator.clipboard.writeText(S.newToken); toast("Key copied"); } catch { toast("Select the key to copy it"); } } }, icon("copy"), "Copy key (Shortcuts)"),
+      h("button", { class: "btn ghost sm", onclick: async () => { try { await navigator.clipboard.writeText(API() + "/mcp?key=" + S.newToken); toast("Address copied"); } catch { toast("Select the text to copy it"); } } }, icon("copy"), "Copy address (Claude, ChatGPT)"))));
   (me.tokens || []).forEach((t) => g.append(cell("key", "f", t.name, `${t.prefix}… · ${t.last_used_at ? "used " + shortD(t.last_used_at) : "not used yet"}`, h("button", { class: "btn ghost sm", text: "Revoke", onclick: () => act(() => api("/api/tokens/delete", { id: t.id }), "Revoked") }))));
   g.append(cell("plus-circle", "k", "New connection key", null, h("i", { class: "ph ph-caret-right muted" }), () => {
     openSheet("New connection key", fld("t-name", "Which app is it for?", "", { placeholder: "Claude, ChatGPT, Gemini, iPhone Shortcuts" }),
-      h("button", { class: "btn k", style: "margin-top:12px;width:100%", text: "Create key", onclick: async () => { try { const r = await api("/api/tokens", { name: $("t-name").value.trim() || "Connector" }); S.newToken = r.token; closeSheet(); await reload(); } catch (e) { toast(e.message); } } }));
+      h("button", { class: "btn k", style: "margin-top:12px;width:100%", text: "Create key", onclick: async (ev) => { if (ev.currentTarget.disabled) return; ev.currentTarget.disabled = true; try { const r = await api("/api/tokens", { name: $("t-name").value.trim() || "Connector" }); S.newToken = r.token; closeSheet(); await reload(); } catch (e) { toast(e.message); } } }));
   }));
   // health
   g = $("g-health"); clear(g);
