@@ -11,9 +11,13 @@ The section then shows **Connected** with the time of the last sync.
 
 ## What runs, and when
 
-- **When you weigh in** on your iPhone, Chop offers **Save**: it writes the weight (and the closed day's calories, protein, carbs and fat) to Health and refreshes your steps.
-- **Sync now** in You → Apple Health refreshes steps any time.
-- Optional: Shortcuts → Automation → Time of Day (e.g. 23:50) → Run Shortcut → Chop Health, to capture each day's final step count without opening Chop.
+Every run of **Chop Health** does two things:
+1. sends your daily step totals (last 90 days) to Chop;
+2. writes to Apple Health whatever Health is still missing from Chop: each morning weight, and each finished day's calories, protein, carbs and fat. Chop remembers what it has sent, so nothing is written twice, however you logged (the app, Claude, ChatGPT).
+
+**Make it automatic (once):** Shortcuts → Automation → **+** → **Time of Day** → 23:55, Daily → **Run Immediately** → action **Run Shortcut → Chop Health**. Optionally add a second one in the morning (e.g. 09:00) so the weigh-in reaches Health early.
+
+You can also run it any time with **Sync now** in You → Apple Health, or **Send** after a weigh-in.
 
 ## If it stops working
 

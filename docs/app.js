@@ -274,7 +274,7 @@ async function weighIn(kg) {
   try {
     const r = await tool("weigh_in", { kg }); hidePv(); $("msg").value = ""; $("w-kg").value = ""; await reload();
     const cd = r.closed_day; const payload = { weight_kg: kg }; if (cd) Object.assign(payload, { kcal: cd.eaten.k, protein: cd.eaten.p, carbs: cd.eaten.c, fat: cd.eaten.f, date: cd.date });
-    if (/iPhone|iPad/.test(navigator.userAgent)) { const pv = $("pv"); clear(pv); pv.hidden = false; pv.append(h("div", { class: "row between" }, h("div", null, h("b", { text: "Weigh-in logged" }), h("div", { class: "sub", text: "Also save it" + (cd ? " and yesterday's food" : "") + " to Apple Health?" })), h("a", { class: "btn ghost sm", style: "text-decoration:none", href: runShortcut(JSON.stringify(payload), "today"), onclick: () => setTimeout(hidePv, 500) }, icon("heartbeat"), "Save"))); }
+    if (/iPhone|iPad/.test(navigator.userAgent)) { const pv = $("pv"); clear(pv); pv.hidden = false; pv.append(h("div", { class: "row between" }, h("div", null, h("b", { text: "Weigh-in logged" }), h("div", { class: "sub", text: "Send it" + (cd ? " and yesterday's food" : "") + " to Apple Health now, or let tonight's automatic sync do it." })), h("a", { class: "btn ghost sm", style: "text-decoration:none", href: runShortcut(null, "today"), onclick: () => setTimeout(hidePv, 500) }, icon("heartbeat"), "Save"))); }
     else toast("Weigh-in logged");
   } catch (e) { toast(e.message); }
 }
@@ -475,7 +475,7 @@ function renderYou() {
   g.append(h("h3", { text: "Apple Health" }));
   const hk = (me.tokens || []).find((t) => t.name === HKEY);
   if (hk && hk.last_used_at) {
-    g.append(cell("heartbeat", "p", "Connected", "Steps last synced " + shortD(hk.last_used_at) + ". Syncs each time you weigh in.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: runShortcut(null, "you") }, "Sync now")),
+    g.append(cell("heartbeat", "p", "Connected", "Last synced " + shortD(hk.last_used_at) + ". Steps come in; weight and finished days go to Health.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: runShortcut(null, "you") }, "Sync now")),
       cell("arrows-clockwise", "f", "Reconnect", "If syncing stops working", h("button", { class: "btn ghost sm", text: "Reconnect", onclick: connectHealth })));
   } else {
     g.append(h("div", { class: "cell", style: "display:block" }, h("div", { class: "sub", text: "Lets Chop read your daily steps (for the maintenance estimate) and save your weight and food to Apple Health. Two taps:" })),

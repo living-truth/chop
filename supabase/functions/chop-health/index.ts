@@ -1,0 +1,60 @@
+// Chop Health: the one endpoint the iPhone shortcut calls.
+//   POST /functions/v1/chop-health?key=fl_...   body: {"days":[{"date":"2026-12-15","steps":"8420"}, ...]}
+// 1) saves daily step totals from Apple Health;
+// 2) returns what Apple Health is still missing from Chop (each day's morning weight, and each finished day's
+//    calories and macros), and marks those as sent so nothing is ever written to Health twice.
+import { createClient } from "npm:@supabase/supabase-js@2.49.4";
+
+const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type, x-api-key", "Access-Control-Allow-Methods": "POST, OPTIONS" };
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "content-type": "application/json" } });
+const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+const sha256 = async (s: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+const r1 = (n: number) => Math.round(n * 10) / 10;
+
+const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+function isoDay(v: unknown): string | null {
+  const s = String(v ?? "").trim(); if (!s) return null;
+  let m = s.match(/(\d{4})-(\d{2})-(\d{2})/); if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = s.match(/(\d{1,2})\s+([A-Za-z]{3})[a-z]*\.?,?\s+(\d{4})/); if (m && MONTHS[m[2].toLowerCase()]) return `${m[3]}-${String(MONTHS[m[2].toLowerCase()]).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  m = s.match(/([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/); if (m && MONTHS[m[1].toLowerCase()]) return `${m[3]}-${String(MONTHS[m[1].toLowerCase()]).padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  const t = Date.parse(s); return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+  if (new URL(req.url).pathname.endsWith("/health")) return json({ ok: true });
+  const url = new URL(req.url);
+  const raw = url.searchParams.get("key") ?? req.headers.get("x-api-key") ?? "";
+  const key = raw.match(/fl_[0-9a-f]{40}/i)?.[0];
+  if (!key) return json({ error: "unauthorized" }, 401);
+  const { data: tok } = await sb.from("api_tokens").select("id,user_id").eq("token_hash", await sha256(key)).maybeSingle();
+  if (!tok) return json({ error: "unauthorized" }, 401);
+  const uid = (tok as { user_id: string }).user_id;
+  await sb.from("api_tokens").update({ last_used_at: new Date().toISOString() }).eq("id", (tok as { id: number }).id);
+
+  // 1) steps
+  const body = (await req.json().catch(() => ({}))) as { days?: { date?: unknown; steps?: unknown }[] };
+  const now = new Date().toISOString();
+  const rows = (Array.isArray(body.days) ? body.days : [])
+    .map((d) => ({ date: isoDay(d.date), steps: parseFloat(String(d.steps ?? "").replace(/[^0-9.]/g, "")) }))
+    .filter((r) => r.date && Number.isFinite(r.steps))
+    .map((r) => ({ user_id: uid, date: r.date, steps: Math.round(r.steps), source: "apple-health", updated_at: now }));
+  let days_synced = 0;
+  if (rows.length) { const r = await sb.from("health_days").upsert(rows, { onConflict: "user_id,date" }); if (!r.error) days_synced = rows.length; }
+
+  // 2) what Apple Health is still missing
+  const { data: pend } = await sb.from("days").select("date,weight_start,closed,k,p,c,f,health_weight_at,health_food_at")
+    .eq("user_id", uid).or("health_weight_at.is.null,health_food_at.is.null").order("date").limit(60);
+  const health: Record<string, unknown>[] = [], wDates: string[] = [], fDates: string[] = [];
+  for (const d of (pend ?? []) as { date: string; weight_start: number | null; closed: boolean; k: number; p: number; c: number; f: number; health_weight_at: string | null; health_food_at: string | null }[]) {
+    const date = String(d.date).slice(0, 10), item: Record<string, unknown> = { date };
+    if (d.weight_start != null && !d.health_weight_at) { item.weight_kg = Number(d.weight_start); item.weight_date = `${date} 07:00`; wDates.push(date); }
+    if (d.closed && Number(d.k) > 0 && !d.health_food_at) { Object.assign(item, { kcal: r1(+d.k), protein: r1(+d.p), carbs: r1(+d.c), fat: r1(+d.f), food_date: `${date} 12:00` }); fDates.push(date); }
+    if (item.weight_kg != null || item.kcal != null) health.push(item);
+  }
+  if (wDates.length) await sb.from("days").update({ health_weight_at: now }).eq("user_id", uid).in("date", wDates);
+  if (fDates.length) await sb.from("days").update({ health_food_at: now }).eq("user_id", uid).in("date", fDates);
+  return json({ ok: true, days_synced, health });
+});
