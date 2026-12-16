@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#EFEBE1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14100C" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Chop">
+<title>Chop</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/duotone/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/bold/style.css">
+<style>
+/* Golden hour matcha: latte canvas, cocoa hero, tangerine calories, matcha protein, gold carbs, berry fat. */
+:root{
+  /* Light: Matcha latte. Olive hero, matcha calories, latte protein, caramel carbs, berry fat. */
+  color-scheme:light;
+  --bg:#EFEBE1;--card:#FBFAF6;--card2:#F3F0E7;--hero:#2F3A2B;--hero2:#3B4836;--onhero:#F4F2EA;--onhero2:rgba(244,242,234,.66);
+  --ink:#263022;--ink2:#4C5845;--mut:#7C8574;--line:rgba(47,58,43,.09);--line2:rgba(47,58,43,.17);
+  --k:#A8D672;--k2:#5E8A2C;--p:#E7CFA6;--p2:#94703C;--c:#C9A27E;--c2:#85603F;--f:#C77D98;--f2:#9C506E;
+  --kT:rgba(168,214,114,.22);--pT:rgba(231,207,166,.38);--cT:rgba(201,162,126,.24);--fT:rgba(199,125,152,.18);
+  --onk:#1F2A14;--glow:rgba(168,214,114,.22);--kshadow:rgba(120,170,70,.35);--chart:#7FAE45;--chart2:#94703C;
+  --glass:rgba(251,250,246,.74);--sh1:0 1px 2px rgba(47,58,43,.06),0 8px 24px rgba(47,58,43,.07);--sh2:0 2px 6px rgba(47,58,43,.08),0 18px 44px rgba(47,58,43,.16);
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Inter","Segoe UI",Roboto,system-ui,sans-serif;
+  --r-card:24px;--r-ctl:14px;
+}
+@media (prefers-color-scheme:dark){:root{
+  /* Dark: Golden hour matcha. Cocoa hero, tangerine calories, matcha protein, gold carbs, berry fat. */
+  color-scheme:dark;
+  --bg:#14100C;--card:#1F1812;--card2:#261E17;--hero:#35281D;--hero2:#42322A;--onhero:#FBEFDF;--onhero2:rgba(251,239,223,.62);
+  --ink:#F3E7D7;--ink2:#D4C3AE;--mut:#A8957F;--line:rgba(243,231,215,.08);--line2:rgba(243,231,215,.16);
+  --k:#FF8A3D;--k2:#FFA766;--p:#9CC46B;--p2:#B5D98A;--c:#F5C150;--c2:#F7CF74;--f:#C77D98;--f2:#E09AB4;
+  --kT:rgba(255,138,61,.18);--pT:rgba(156,196,107,.18);--cT:rgba(245,193,80,.18);--fT:rgba(199,125,152,.2);
+  --onk:#2B1407;--glow:rgba(255,138,61,.22);--kshadow:rgba(255,138,61,.4);--chart:#FF8A3D;--chart2:#C9921C;
+  --glass:rgba(31,24,18,.72);--sh1:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.25);--sh2:0 2px 6px rgba(0,0,0,.35),0 18px 44px rgba(0,0,0,.45);
+}}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg)}
+body{color:var(--ink);font:16px/1.45 var(--font);-webkit-font-smoothing:antialiased;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2.5px solid var(--k);outline-offset:2px;border-radius:10px}
+.num{font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.app{max-width:540px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 14px) 18px calc(env(safe-area-inset-bottom) + 120px)}
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:6px 2px 16px}
+.top .pre{font-size:13px;font-weight:600;color:var(--mut);letter-spacing:.01em}
+.top h1{font-size:34px;line-height:1.05;font-weight:700;letter-spacing:-.025em;margin:2px 0 0}
+.avatar{width:42px;height:42px;border-radius:50%;border:0;background:var(--hero);color:var(--onhero);font-weight:700;font-size:16px;display:grid;place-items:center;box-shadow:var(--sh1);cursor:pointer}
+.stack{display:grid;gap:14px}
+.card{background:var(--card);border-radius:var(--r-card);box-shadow:var(--sh1);padding:18px}
+.card h2{font-size:17px;font-weight:650;letter-spacing:-.01em;margin:0}
+.sub{font-size:13px;color:var(--mut)}
+.row{display:flex;align-items:center;gap:10px}
+.between{justify-content:space-between}
+.wrap{flex-wrap:wrap}
+.muted{color:var(--mut)}
+#toast{visibility:hidden;opacity:0;position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 12px);transform:translate(-50%,-140%);background:var(--hero);color:var(--onhero);padding:10px 16px;border-radius:999px;font-size:14px;font-weight:600;box-shadow:var(--sh2);z-index:60;transition:transform .35s cubic-bezier(.2,.9,.3,1.2);max-width:90vw}
+#toast.on{transform:translate(-50%,0);visibility:visible;opacity:1}
+</style>
+</head>
+<body>
+
+<style>
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 20px;border-radius:999px;border:0;background:var(--hero);color:var(--onhero);font-weight:650;font-size:15.5px;cursor:pointer;transition:transform .12s,opacity .2s}
+.btn:active{transform:scale(.97)}
+.btn.k{background:var(--k);color:var(--onk)}
+.btn.ghost{background:var(--card2);color:var(--ink)}
+.btn.sm{min-height:38px;padding:0 14px;font-size:14px}
+.btn:disabled{opacity:.5}
+.icon-btn{width:44px;height:44px;border-radius:50%;border:0;background:var(--card2);color:var(--ink2);display:grid;place-items:center;font-size:21px;cursor:pointer;flex:none;transition:transform .12s,background .2s}
+.icon-btn:active{transform:scale(.92)}
+.icon-btn[aria-pressed="true"]{background:var(--k);color:var(--onk)}
+input,select,textarea{width:100%;border:0;background:var(--card2);border-radius:var(--r-ctl);padding:13px 14px;font-size:16px;min-height:48px;outline:none;box-shadow:inset 0 0 0 1px var(--line)}
+input:focus,select:focus,textarea:focus{box-shadow:inset 0 0 0 2px var(--k)}
+label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0 6px 4px}
+.seg{display:inline-flex;background:var(--card2);border-radius:999px;padding:3px;gap:2px}
+.seg button{border:0;background:transparent;padding:7px 14px;border-radius:999px;font-size:13.5px;font-weight:600;color:var(--mut);cursor:pointer;min-height:34px}
+.seg button[aria-pressed="true"]{background:var(--card);color:var(--ink);box-shadow:var(--sh1)}
+.switch{position:relative;width:52px;height:32px;flex:none}
+.switch input{position:absolute;inset:0;opacity:0;margin:0;min-height:0;cursor:pointer}
+.switch span{position:absolute;inset:0;border-radius:999px;background:var(--line2);transition:background .2s}
+.switch span::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.2);transition:transform .25s cubic-bezier(.3,.9,.3,1.2)}
+.switch input:checked+span{background:var(--p)}
+.switch input:checked+span::after{transform:translateX(20px)}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;font-size:13px;font-weight:600;background:var(--card2);color:var(--ink2)}
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:700;padding:3px 8px;border-radius:999px;background:var(--pT);color:var(--p2)}
+.tag.est{background:var(--cT);color:var(--c2)}
+.tag.new{background:var(--kT);color:var(--k2)}
+.list-row{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center;padding:11px 0;border-top:1px solid var(--line);cursor:pointer;background:none;border-left:0;border-right:0;border-bottom:0;width:100%;text-align:left;color:inherit}
+.list-row:first-child{border-top:0}
+.tile{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:22px}
+.list-row .t1{font-weight:620;font-size:15.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list-row .t2{font-size:12.5px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list-row .v{font-weight:700;font-size:15.5px;text-align:right}
+.list-row .v small{display:block;font-size:11.5px;color:var(--mut);font-weight:500}
+.empty{padding:22px 8px;text-align:center;color:var(--mut);font-size:14.5px}
+.empty i{font-size:34px;display:block;margin-bottom:8px;color:var(--k)}
+</style>
+
+<!-- AUTH -->
+<style>
+.auth{min-height:100svh;display:grid;align-content:center;gap:22px;padding:calc(env(safe-area-inset-top) + 24px) 24px 40px;max-width:440px;margin:0 auto}
+.sun{width:92px;height:92px;border-radius:30px;background:var(--hero);display:grid;place-items:center;box-shadow:var(--sh2);position:relative;overflow:hidden}
+.sun::before{content:"";position:absolute;width:56px;height:56px;border-radius:50%;background:var(--k);bottom:-14px;box-shadow:0 0 0 10px var(--kT),0 0 0 22px var(--pT)}
+.sun::after{content:"";position:absolute;left:0;right:0;bottom:0;height:22px;background:var(--p);opacity:.95}
+.auth h1{font-size:40px;line-height:1.02;letter-spacing:-.03em;margin:0}
+.auth p{margin:0;color:var(--ink2);font-size:17px}
+.auth .card{display:grid;gap:12px}
+.linkbtn{border:0;background:none;color:var(--k2);font-weight:650;cursor:pointer;padding:6px;font-size:14.5px}
+</style>
+<section id="auth" class="auth" hidden>
+  <div class="sun" aria-hidden="true"></div>
+  <div><h1>Chop</h1><p style="margin-top:8px">Say what you ate. Chop does the maths.</p></div>
+  <form class="card" id="auth-form">
+    <div><label class="f" for="a-email">Email</label><input id="a-email" type="email" autocomplete="email" required placeholder="you@example.com"></div>
+    <div id="a-pass-wrap"><label class="f" for="a-pass">Password</label><input id="a-pass" type="password" autocomplete="current-password" minlength="6" placeholder="At least 6 characters"></div>
+    <button class="btn k" id="a-go" type="submit">Sign in</button>
+    <div class="row between wrap"><button class="linkbtn" type="button" id="a-mode">New here? Create an account</button><button class="linkbtn" type="button" id="a-magic">Email me a sign-in link</button></div>
+    <div class="sub" id="a-note" role="status"></div>
+  </form>
+  <details class="card" id="cfg-box"><summary class="sub" style="cursor:pointer">Server settings</summary>
+    <div style="display:grid;gap:10px;margin-top:12px">
+      <div><label class="f" for="c-url">Supabase project URL</label><input id="c-url" placeholder="https://xxxx.supabase.co"></div>
+      <div><label class="f" for="c-anon">Public anon key</label><input id="c-anon" placeholder="eyJ…"></div>
+      <button class="btn ghost sm" type="button" id="c-save">Save</button>
+    </div>
+  </details>
+</section>
+
+<div class="app" id="app" hidden>
+  <header class="top">
+    <div><div class="pre" id="pre"></div><h1 id="title">Today</h1></div>
+    <button class="avatar" id="avatar" aria-label="Your settings">?</button>
+  </header>
+
+<!-- TODAY -->
+<style>
+.hero{background:var(--hero);color:var(--onhero);border-radius:30px;padding:20px;box-shadow:var(--sh2);position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;right:-60px;top:-70px;width:220px;height:220px;border-radius:50%;background:radial-gradient(circle,var(--glow),transparent 65%);pointer-events:none}
+.hero-grid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:18px;align-items:center;position:relative;z-index:1}
+.rings{width:138px;height:138px;position:relative}
+.rings svg{width:100%;height:100%;display:block;overflow:visible}
+.rings .center{position:absolute;inset:0;display:grid;place-content:center;font-size:22px;color:var(--k)}
+.rings .big{font-size:29px;font-weight:750;letter-spacing:-.03em;line-height:1}
+.rings .lbl{font-size:11.5px;font-weight:600;color:var(--onhero2);margin-top:3px}
+.legend{display:grid;gap:8px}
+.hnum{font-size:38px;font-weight:750;letter-spacing:-.035em;line-height:1}
+.hlbl{font-size:13px;font-weight:600;color:var(--onhero2);margin:3px 0 6px;display:flex;align-items:center;gap:6px}
+.hlbl i{width:8px;height:8px;border-radius:50%;background:var(--k);display:inline-block}
+.lg{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:8px;align-items:center;font-size:13.5px}
+.lg i{width:10px;height:10px;border-radius:50%;display:block}
+.lg b{font-weight:650}
+.lg span{color:var(--onhero2);font-size:12.5px}
+.hero-foot{margin-top:16px;padding-top:14px;border-top:1px solid rgba(255,246,234,.12);display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;color:var(--onhero2);position:relative;z-index:1}
+.hero-foot b{color:var(--onhero);font-weight:650}
+.calm .hero .num-only{visibility:hidden}
+.composer{padding:14px 14px 12px}
+.composer textarea{background:transparent;box-shadow:none;padding:6px 6px 2px;min-height:54px;resize:none;font-size:17px;line-height:1.4}
+.composer textarea:focus{box-shadow:none}
+.composer:focus-within{box-shadow:var(--sh1),0 0 0 2px var(--k)}
+.ctools{display:flex;align-items:center;gap:8px;margin-top:8px}
+.send{margin-left:auto;width:46px;height:46px;border-radius:50%;border:0;background:var(--k);color:var(--onk);display:grid;place-items:center;font-size:22px;cursor:pointer;box-shadow:0 6px 16px var(--kshadow);transition:transform .12s}
+.send:active{transform:scale(.92)}
+.send:disabled{opacity:.5}
+#partial{font-size:15px;color:var(--mut);padding:0 6px}
+.think{display:flex;align-items:center;gap:12px;font-size:15px;color:var(--ink2)}
+.dots{display:flex;gap:5px}
+.dots i{width:8px;height:8px;border-radius:50%;background:var(--k);animation:b 1s infinite ease-in-out}
+.dots i:nth-child(2){animation-delay:.15s;background:var(--c)}.dots i:nth-child(3){animation-delay:.3s;background:var(--p)}
+@keyframes b{0%,80%,100%{transform:translateY(0);opacity:.5}40%{transform:translateY(-6px);opacity:1}}
+.pv h3{margin:0 0 6px;font-size:17px}
+.pvrow{display:grid;grid-template-columns:minmax(0,1fr) 104px;gap:6px 12px;padding:12px 0;border-top:1px solid var(--line);align-items:center}
+.pvrow:first-of-type{border-top:0}
+.pvrow .nm{font-weight:650}
+.pvrow .src{font-size:12.5px;color:var(--mut);margin-top:3px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.amt{display:flex;align-items:center;gap:6px}
+.amt input{min-height:40px;padding:8px 10px;text-align:right;font-weight:650}
+.amt span{font-size:13px;color:var(--mut)}
+.mac{grid-column:1 / -1;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.mac .chip{padding:4px 9px;font-size:12.5px}
+.pvtot{background:var(--card2);border-radius:18px;padding:12px 14px;margin-top:10px;font-size:14px}
+.flag{font-size:13.5px;color:var(--c2);background:var(--cT);border-radius:14px;padding:10px 12px;margin-top:10px}
+.recap{background:linear-gradient(135deg,var(--card) 0%,var(--card2) 100%)}
+.recap .kpi{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.recap .kpi div{background:var(--card);border-radius:16px;padding:10px 12px;box-shadow:inset 0 0 0 1px var(--line)}
+.recap .kpi b{display:block;font-size:18px;letter-spacing:-.01em}
+.recap .kpi span{font-size:12px;color:var(--mut);line-height:1.3;display:block}
+.move{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;align-items:center}
+.move .ic{width:54px;height:54px;border-radius:18px;background:var(--pT);color:var(--p2);display:grid;place-items:center;font-size:28px}
+.move b{font-size:24px;letter-spacing:-.02em}
+.wk{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+</style>
+<section data-view="today" class="stack">
+  <div class="card recap" id="recap" hidden></div>
+
+  <div class="hero" id="hero">
+    <div class="hero-grid">
+      <div class="rings" id="rings"></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="hero-foot" id="hero-foot"></div>
+  </div>
+
+  <div class="card composer">
+    <label for="msg" class="sub" style="padding:0 6px;font-weight:600">What did you eat?</label>
+    <textarea id="msg" rows="2" placeholder="284g cassava, 2 chicken patties, 35g stew"></textarea>
+    <div id="partial" hidden></div>
+    <div class="ctools">
+      <button class="icon-btn" id="mic" type="button" aria-label="Dictate" aria-pressed="false" hidden><i class="ph-duotone ph-microphone"></i></button>
+      <label class="icon-btn" aria-label="Send a nutrition label photo" style="position:relative"><input type="file" id="photo" accept="image/*" style="position:absolute;inset:0;opacity:0;min-height:0;cursor:pointer"><i class="ph-duotone ph-camera"></i></label>
+      <button class="icon-btn" id="manual" type="button" aria-label="Add manually"><i class="ph-duotone ph-note-pencil"></i></button>
+      <button class="send" id="send" type="button" aria-label="Send"><i class="ph-bold ph-arrow-up"></i></button>
+    </div>
+  </div>
+
+  <div class="card pv" id="pv" hidden></div>
+
+  <div class="card">
+    <div class="move">
+      <div class="ic"><i class="ph-duotone ph-sneaker-move"></i></div>
+      <div><div class="sub">Movement today</div><div class="row" style="gap:6px;align-items:baseline"><b class="num" id="steps">–</b><span class="sub" id="steps-l"></span></div></div>
+    </div>
+    <div class="wk" id="workouts"></div>
+    <div style="margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button class="btn ghost sm" id="log-workout" type="button"><i class="ph-duotone ph-barbell"></i>Log a workout</button>
+      <a class="btn ghost sm" id="sync-health" href="#" style="text-decoration:none"><i class="ph-duotone ph-heartbeat"></i>Sync Apple Health</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row between" style="margin-bottom:4px"><h2>Today's food</h2><span class="sub num" id="ecount"></span></div>
+    <div id="entries"></div>
+  </div>
+</section>
+
+<!-- FOODS -->
+<section data-view="foods" class="stack" hidden>
+  <div class="card" style="padding:12px">
+    <div class="row"><div style="position:relative;flex:1"><i class="ph ph-magnifying-glass" style="position:absolute;left:14px;top:14px;color:var(--mut);font-size:19px"></i><input id="fq" placeholder="Search your foods" aria-label="Search foods" style="padding-left:42px"></div>
+    <button class="icon-btn" id="fadd" aria-label="Add a food" style="background:var(--k);color:var(--onk)"><i class="ph-bold ph-plus"></i></button></div>
+    <div class="seg" id="fseg" role="group" aria-label="Filter" style="margin-top:10px"><button data-f="all" aria-pressed="true">All</button><button data-f="label" aria-pressed="false">Labels</button><button data-f="est" aria-pressed="false">Estimates</button></div>
+  </div>
+  <div class="card"><div id="flist"></div></div>
+  <p class="sub" style="margin:0 6px">Your AI checks this list first. Send a label photo from Today when a product changes: the new rate applies from that day and past days keep their numbers.</p>
+</section>
+
+<!-- TRENDS -->
+<style>
+.wbig{font-size:40px;font-weight:750;letter-spacing:-.03em}
+.chart svg{width:100%;height:auto;display:block}
+.chart text{fill:var(--mut);font-size:11px;font-family:var(--font)}
+.maint{background:var(--hero);color:var(--onhero)}
+.maint .sub{color:var(--onhero2)}
+.maint .tile{background:rgba(255,255,255,.08)!important;color:var(--k)!important}
+.maint .reveal{margin-top:12px}
+.bal{display:grid;grid-template-columns:62px minmax(0,1fr) 70px;gap:10px;align-items:center;font-size:13px;padding:5px 0}
+.bal .bar{height:10px;border-radius:999px;background:rgba(255,246,234,.1);position:relative}
+.bal .bar i{position:absolute;top:0;bottom:0;border-radius:999px}
+.bal .mid{position:absolute;left:50%;top:-3px;bottom:-3px;width:1.5px;background:rgba(255,246,234,.4)}
+.day{border-top:1px solid var(--line)}
+.day:first-child{border-top:0}
+.day>button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;padding:12px 0;cursor:pointer}
+.day .dt{font-weight:650;font-size:14.5px}
+.day .dt small{display:block;color:var(--mut);font-weight:500;font-size:12px}
+.mini{display:flex;gap:3px;margin-top:6px}
+.mini span{flex:1;height:5px;border-radius:999px;background:var(--card2);overflow:hidden;display:block}
+.mini i{display:block;height:100%;border-radius:999px}
+.detail{padding:0 0 12px 74px;font-size:13px;color:var(--mut);display:grid;gap:3px}
+.detail b{color:var(--ink);font-weight:600}
+</style>
+<section data-view="trends" class="stack" hidden>
+  <div class="card">
+    <div class="row between" style="align-items:flex-start"><div class="sub">Morning weight</div>
+    <div class="seg" id="range" role="group" aria-label="Chart range"><button data-r="14" aria-pressed="false">2W</button><button data-r="30" aria-pressed="true">1M</button><button data-r="all" aria-pressed="false">All</button></div></div>
+    <div class="row" style="gap:8px;align-items:baseline;margin-top:2px"><span class="wbig num" id="w-big">–</span><span class="muted">kg</span></div>
+    <span class="chip num" id="w-delta" hidden style="margin-top:6px"></span>
+    <div class="chart" id="chart" style="margin-top:12px"></div>
+    <div class="row" style="margin-top:12px"><input id="w-kg" inputmode="decimal" placeholder="Log a weigh-in, e.g. 76.14" aria-label="Morning weight in kilograms"><button class="btn" id="btn-weigh" type="button" style="flex:none">Log</button></div>
+  </div>
+
+  <div class="card maint" id="maint"></div>
+
+  <div class="card">
+    <div class="row between" style="margin-bottom:4px"><h2>Days</h2><div class="seg" id="sort" role="group" aria-label="Sort"><button data-s="desc" aria-pressed="true">Newest</button><button data-s="asc" aria-pressed="false">Oldest</button></div></div>
+    <div id="days"></div>
+    <div class="row between" id="pager" style="margin-top:10px"></div>
+  </div>
+</section>
+
+<!-- YOU -->
+<style>
+.group{background:var(--card);border-radius:var(--r-card);box-shadow:var(--sh1);overflow:hidden}
+.group h3{font-size:13px;font-weight:650;color:var(--mut);margin:0;padding:16px 18px 6px}
+.cell{display:flex;align-items:center;gap:12px;padding:12px 18px;border-top:1px solid var(--line);min-height:56px}
+.cell:first-of-type{border-top:0}
+.cell .ic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-size:19px;flex:none}
+.cell .grow{flex:1;min-width:0}
+.cell .t2{font-size:12.5px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.g4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:var(--card2);border-radius:12px;padding:10px 12px;overflow-wrap:anywhere;user-select:all}
+.ok{color:var(--p2)} .warn{color:var(--c2)}
+</style>
+<section data-view="you" class="stack" hidden>
+  <div class="group" id="g-targets"></div>
+  <div class="group" id="g-profile"></div>
+  <div class="group" id="g-ai"></div>
+  <div class="group" id="g-connect"></div>
+  <div class="group" id="g-health"></div>
+  <div class="group"><div class="cell"><div class="ic" style="background:var(--fT);color:var(--f2)"><i class="ph-duotone ph-sign-out"></i></div><div class="grow"><b>Sign out</b><div class="t2" id="who"></div></div><button class="btn ghost sm" id="signout">Sign out</button></div></div>
+</section>
+</div>
+
+<!-- tab bar + sheet -->
+<style>
+nav.tabbar{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 14px);transform:translateX(-50%);display:flex;gap:4px;padding:6px;border-radius:999px;background:var(--glass);-webkit-backdrop-filter:blur(22px) saturate(180%);backdrop-filter:blur(22px) saturate(180%);box-shadow:var(--sh2),inset 0 0 0 1px var(--line);z-index:20}
+nav.tabbar button{display:flex;flex-direction:column;align-items:center;gap:1px;border:0;background:transparent;color:var(--mut);padding:7px 16px;border-radius:999px;font-size:11px;font-weight:650;cursor:pointer;min-width:68px;transition:background .25s,color .25s}
+nav.tabbar button i{font-size:24px}
+nav.tabbar button[aria-current="page"]{background:var(--kT);color:var(--k2)}
+
+.scrim{position:fixed;inset:0;background:rgba(20,14,10,.38);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);opacity:0;pointer-events:none;transition:opacity .25s;z-index:40}
+.scrim.on{opacity:1;pointer-events:auto}
+.sheet{position:fixed;left:0;right:0;bottom:0;max-width:540px;margin:0 auto;background:var(--card);border-radius:30px 30px 0 0;padding:10px 20px calc(env(safe-area-inset-bottom) + 24px);z-index:41;transform:translateY(105%);transition:transform .38s cubic-bezier(.2,.9,.25,1);max-height:90svh;overflow:auto;box-shadow:var(--sh2)}
+.sheet.on{transform:translateY(0)}
+.grab{width:40px;height:5px;border-radius:999px;background:var(--line2);margin:0 auto 14px}
+</style>
+<nav class="tabbar" id="tabbar" aria-label="Sections" hidden>
+  <button data-tab="today"><i class="ph-duotone ph-sun-horizon"></i>Today</button>
+  <button data-tab="foods"><i class="ph-duotone ph-bowl-food"></i>Foods</button>
+  <button data-tab="trends"><i class="ph-duotone ph-chart-line-up"></i>Trends</button>
+  <button data-tab="you"><i class="ph-duotone ph-user-circle"></i>You</button>
+</nav>
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-h"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,134 @@
+openapi: 3.1.0
+info:
+  title: Food log
+  version: 1.0.0
+  description: Personal food and weight log. The server calculates all macros.
+servers:
+  - url: https://YOUR-PROJECT-REF.supabase.co/functions/v1/food-log
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: x-api-key
+  schemas:
+    Item:
+      type: object
+      properties:
+        foodId: { type: string, description: id from searchFoods }
+        grams: { type: number, description: grams eaten (raw weight for bone-in chicken) }
+        qty: { type: number, description: count for unit foods (patties, bags, eggs) }
+        bone: { type: string, description: 'bone grams as a number string, "none", or "default"' }
+      required: [foodId]
+security:
+  - apiKey: []
+paths:
+  /api/tool/get_today:
+    post:
+      operationId: getToday
+      summary: Today's entries with index, totals, goal, ceiling and remaining. Call before answering about today.
+      requestBody: { required: false, content: { application/json: { schema: { type: object, properties: {} } } } }
+      responses: { "200": { description: OK } }
+  /api/tool/get_history:
+    post:
+      operationId: getHistory
+      summary: Daily totals and morning weight for the last N days, newest first.
+      requestBody: { required: false, content: { application/json: { schema: { type: object, properties: { days: { type: number }, entries: { type: boolean } } } } } }
+      responses: { "200": { description: OK } }
+  /api/tool/search_foods:
+    post:
+      operationId: searchFoods
+      summary: Saved food library with exact rates. Always check here before logging.
+      requestBody: { required: false, content: { application/json: { schema: { type: object, properties: { query: { type: string } } } } } }
+      responses: { "200": { description: OK } }
+  /api/tool/log_food:
+    post:
+      operationId: logFood
+      summary: Log library foods (server calculates). plan_only true returns numbers without saving.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                items: { type: array, items: { $ref: '#/components/schemas/Item' } }
+                drip_g: { type: number, description: rendered airfry fat not eaten, grams }
+                plan_only: { type: boolean }
+              required: [items]
+      responses: { "200": { description: OK } }
+  /api/tool/how_much_can_i_have:
+    post:
+      operationId: howMuchCanIHave
+      summary: Amount of one food that fills the calories left to the goal or ceiling. Logs nothing.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { foodId: { type: string }, target: { type: string, enum: [goal, ceiling] } }, required: [foodId] } } } }
+      responses: { "200": { description: OK } }
+  /api/tool/add_custom_entry:
+    post:
+      operationId: addCustomEntry
+      summary: Log a one-off food not in the library, with estimated totals for the amount eaten.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { name: { type: string }, k: { type: number }, p: { type: number }, c: { type: number }, f: { type: number }, source: { type: string } }, required: [name, k] } } } }
+      responses: { "200": { description: OK } }
+  /api/tool/edit_entry:
+    post:
+      operationId: editEntry
+      summary: Delete or change the amount of one of today's entries by index.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { index: { type: number }, action: { type: string, enum: [delete, set_amount] }, grams: { type: number }, qty: { type: number }, foodId: { type: string } }, required: [index, action] } } } }
+      responses: { "200": { description: OK } }
+  /api/tool/weigh_in:
+    post:
+      operationId: weighIn
+      summary: Morning weigh-in in kg. Closes the previous day and opens today.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { kg: { type: number } }, required: [kg] } } } }
+      responses: { "200": { description: OK } }
+  /api/tool/save_food:
+    post:
+      operationId: saveFood
+      summary: Add a food, or update a saved food's rate from a new label (pass its id). Old rate goes to history.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: { type: string }
+                name: { type: string }
+                aliases: { type: array, items: { type: string } }
+                basis: { type: string, enum: [g, unit] }
+                per: { type: number }
+                unit: { type: string }
+                unit_grams: { type: number }
+                k: { type: number }
+                p: { type: number }
+                c: { type: number }
+                f: { type: number }
+                bone_in: { type: boolean }
+                source: { type: string }
+                conf: { type: string, enum: [label, db, est] }
+              required: [name, k]
+      responses: { "200": { description: OK } }
+  /api/tool/set_targets:
+    post:
+      operationId: setTargets
+      summary: Change goal, macro targets, ceiling, maintenance or bone share.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { k: { type: number }, p: { type: number }, c: { type: number }, f: { type: number }, ceiling: { type: number }, maint: { type: number }, bone_share: { type: number } } } } } }
+      responses: { "200": { description: OK } }
+  /api/tool/log_activity:
+    post:
+      operationId: logActivity
+      summary: Log a workout the phone can't see (swimming, football). Movement only, never shown as calories.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { type: { type: string }, minutes: { type: number }, intensity: { type: string, enum: [light, moderate, vigorous] }, date: { type: string } }, required: [type, minutes] } } } }
+      responses: { "200": { description: OK } }
+  /api/tool/get_movement:
+    post:
+      operationId: getMovement
+      summary: Steps and workouts for a date. Movement only.
+      requestBody: { required: false, content: { application/json: { schema: { type: object, properties: { date: { type: string } } } } } }
+      responses: { "200": { description: OK } }
+  /api/tool/get_maintenance:
+    post:
+      operationId: getMaintenance
+      summary: PRIVATE maintenance estimate. Only call when the user explicitly asks about maintenance, TDEE or calories burned. Never volunteer these numbers.
+      requestBody: { required: false, content: { application/json: { schema: { type: object, properties: { window_days: { type: number } } } } } }
+      responses: { "200": { description: OK } }
