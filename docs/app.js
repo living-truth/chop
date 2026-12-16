@@ -61,6 +61,7 @@ async function reload() {
   S.foods = foods; S.move = today.movement; S.me = me; S.maint = null;
   render();
 }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && sb && S.me) reload().catch(() => {}); });
 async function act(fn, ok) { try { await fn(); await reload(); if (ok) toast(ok); } catch (e) { toast(e.message || String(e)); } }
 
 /* ---------- calculator for previews (server recalculates on save) ---------- */
@@ -465,7 +466,7 @@ function renderYou() {
   } else {
     g.append(h("div", { class: "cell", style: "display:block" }, h("div", { class: "sub", text: "Lets Chop read your daily steps (for the maintenance estimate) and save your weight and food to Apple Health. Two taps:" })),
       cell("download-simple", "k", "1. Add the Chop Health shortcut", "Opens the Shortcuts app. Tap Add Shortcut.", CFG.healthShortcutUrl ? h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthShortcutUrl, target: "_blank" }, "Add") : h("span", { class: "sub", text: "Coming soon" })),
-      cell("link", "p", "2. Connect", "Chop opens the shortcut once to link it. Tap Allow when iPhone asks about Health.", h("button", { class: "btn k sm", text: "Connect", onclick: connectHealth })));
+      cell("link", "p", "2. Connect", hk ? "Not connected yet: the shortcut ran but didn't finish linking. Tap Connect to try again." : "Chop opens the shortcut once to link it. Tap Allow when iPhone asks about Health.", h("button", { class: "btn k sm", text: hk ? "Try again" : "Connect", onclick: connectHealth })));
   }
 }
 function targetsSheet() {
