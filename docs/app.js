@@ -22,7 +22,7 @@ let toastT; function toast(t) { const e = $("toast"); e.textContent = t; e.class
 const store = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
 /* ---------- config + auth ---------- */
-const CFG = Object.assign({ supabaseUrl: "", anonKey: "" }, window.CHOP_CONFIG || {}, store.get("chop_cfg", {}));
+const CFG = Object.assign({ supabaseUrl: "", anonKey: "" }, window.CHOP_CONFIG || {});
 let sb = null, session = null;
 function initClient() { if (CFG.supabaseUrl && CFG.anonKey && window.supabase) { sb = window.supabase.createClient(CFG.supabaseUrl, CFG.anonKey); return true; } return false; }
 const API = () => CFG.supabaseUrl.replace(/\/+$/, "") + "/functions/v1/food-log";
@@ -511,11 +511,11 @@ if (SR) { const rec = new SR(); rec.lang = navigator.language || "en-GB"; rec.in
 
 /* ---------- auth screen ---------- */
 let signup = false;
-function showAuth() { $("auth").hidden = false; $("app").hidden = true; $("tabbar").hidden = true; $("c-url").value = CFG.supabaseUrl; $("c-anon").value = CFG.anonKey; $("cfg-box").open = !CFG.supabaseUrl; }
+function showAuth() { $("auth").hidden = false; $("app").hidden = true; $("tabbar").hidden = true; }
 function showApp() { $("auth").hidden = true; $("app").hidden = false; $("tabbar").hidden = false; }
 $("a-mode").addEventListener("click", () => { signup = !signup; $("a-go").textContent = signup ? "Create account" : "Sign in"; $("a-mode").textContent = signup ? "Have an account? Sign in" : "New here? Create an account"; $("a-pass").autocomplete = signup ? "new-password" : "current-password"; });
 $("auth-form").addEventListener("submit", async (e) => {
-  e.preventDefault(); if (!sb) { $("a-note").textContent = "Add the server settings first."; return; }
+  e.preventDefault(); if (!sb) { $("a-note").textContent = "The app can't reach its server right now. Try again in a moment."; return; }
   const email = $("a-email").value.trim(), password = $("a-pass").value; $("a-note").textContent = "…";
   const r = signup ? await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.href.split("#")[0] } }) : await sb.auth.signInWithPassword({ email, password });
   if (r.error) { $("a-note").textContent = r.error.message; return; }
@@ -523,7 +523,6 @@ $("auth-form").addEventListener("submit", async (e) => {
   $("a-note").textContent = "";
 });
 $("a-magic").addEventListener("click", async () => { if (!sb) return; const email = $("a-email").value.trim(); if (!email) { $("a-note").textContent = "Enter your email first."; return; } const r = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.href.split("#")[0] } }); $("a-note").textContent = r.error ? r.error.message : "Sign-in link sent. Open it on this device."; });
-$("c-save").addEventListener("click", () => { CFG.supabaseUrl = $("c-url").value.trim(); CFG.anonKey = $("c-anon").value.trim(); store.set("chop_cfg", { supabaseUrl: CFG.supabaseUrl, anonKey: CFG.anonKey }); location.reload(); });
 
 async function start(sess) {
   session = sess; if (!session) { showAuth(); return; }
