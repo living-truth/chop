@@ -47,12 +47,12 @@ const rateText = (f) => (f.basis === "unit" ? "per " + (f.unit || "unit") : "per
 
 /* ---------- Apple Health (one shortcut: "Chop Health") ---------- */
 const HS = "Chop Health", HKEY = "iPhone Health";
-const runShortcut = (text, back = "today") => "shortcuts://x-callback-url/run-shortcut?name=" + encodeURIComponent(HS) + (text ? "&input=text&text=" + encodeURIComponent(text) : "") + "&x-success=" + encodeURIComponent(location.href.split("#")[0] + "#" + back);
+const runShortcut = (text, back = "today") => "shortcuts://x-callback-url/run-shortcut?name=" + encodeURIComponent(HS) + "&input=text&text=" + encodeURIComponent(text || "{}") + "&x-success=" + encodeURIComponent(location.href.split("#")[0] + "#" + back);
 async function connectHealth() {
   try {
     for (const t of (S.me?.tokens || []).filter((t) => t.name === HKEY)) await api("/api/tokens/delete", { id: t.id });
     const r = await api("/api/tokens", { name: HKEY });
-    location.href = runShortcut("SETUP:" + r.token, "you");
+    location.href = runShortcut(JSON.stringify({ setup_key: r.token }), "you");
   } catch (e) { toast(e.message); }
 }
 async function reload() {
