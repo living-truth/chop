@@ -5,7 +5,8 @@ A food, weight and movement tracker that anyone can sign up to. Each person's lo
 ```
             ┌─ the Chop app (web, add to Home Screen) ─────────┐
  person ────┤  Claude / ChatGPT / Gemini chats (connector key) ├──► food-log server ──► Supabase database
-            └─ iPhone Shortcuts (Apple Health, connector key) ─┘     (does all maths)     (one private log per account)
+            ├─ iPhone Shortcut (Apple Health, connector key) ──┤     (does all maths)     (one private log per account)
+            └─ Android helper app (Health Connect, planned) ───┘
                                      │
                      the person's AI chain: Gemini → OpenAI → Claude → OpenRouter
                      (tried in their order; if one fails or runs out, the next one answers)
@@ -20,7 +21,8 @@ A food, weight and movement tracker that anyone can sign up to. Each person's lo
 | `supabase/seed_owner.sql` | Your own 25 days and 31 foods, copied into your account |
 | `supabase/functions/food-log/index.ts` | The server: calculator, accounts, keys, AI failover, maintenance estimate, AI connector (MCP) |
 | `docs/` | The app: `index.html`, `app.js`, `config.js` |
-| `SHORTCUTS.md` | The two iPhone Shortcuts for Apple Health (steps, weight, workouts) |
+| `SHORTCUTS.md` | The Chop Health iPhone Shortcut (steps in; weight and food out to Apple Health) |
+| `android/BUILD-BRIEF.md` | Brief for the Android helper app (Health Connect), to build with Claude Code |
 | `gpt/` | Schema and instructions for a ChatGPT custom GPT, plus instructions you can paste into any AI |
 | `SCIENCE.md` | Every formula in the app with its peer-reviewed source, and which parts are design choices |
 
@@ -74,9 +76,13 @@ In the app, go to **You → New connection key**, with one key per app. Each sho
 
 All three read and write the same log. When one runs out mid-day, carry on in another. Paste `gpt/instructions.md` into ChatGPT or Gemini so they follow the same rules.
 
-### 7. Apple Health
+### 7. Phone health data
 
-Follow `SHORTCUTS.md` with a connection key made for "iPhone Shortcuts".
+**iPhone:** in the app, You → Apple Health → **1. Add** then **2. Connect**. Details in `SHORTCUTS.md`.
+
+**Android:** Health Connect (Android's health store) has no web access, so a web app can't read steps or write weight there. The plan is a small helper app, specified in `android/BUILD-BRIEF.md`. It uses the same `chop-health` endpoint and confirm-after-write flow as the iPhone shortcut. Once its download link is in `docs/config.js` (`androidHelperUrl`), the Install and Connect buttons in You → Health Connect switch on. Until then, Android users add steps by hand with **Add steps** on Today.
+
+**Laptop:** shows the phone's connection status. Steps can be added by hand.
 
 ## Sharing it with someone
 

@@ -48,6 +48,8 @@ const rateText = (f) => (f.basis === "unit" ? "per " + (f.unit || "unit") : "per
 /* ---------- Apple Health (one shortcut: "Chop Health") ---------- */
 const HS = "Chop Health", HKEY = "iPhone Health";
 const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
+const AKEY = "Android Health";
 const runShortcut = (text, back = "today") => "shortcuts://x-callback-url/run-shortcut?name=" + encodeURIComponent(HS) + "&input=text&text=" + encodeURIComponent(text || "{}") + "&x-success=" + encodeURIComponent(location.href.split("#")[0] + "#" + back);
 async function connectHealth() {
   try {
@@ -119,10 +121,10 @@ function renderToday() {
       calm || !ce ? h("span") : h("span", { class: "num" }, t.k > g.k ? (t.k <= ce ? h("b", { text: fmt(ce - t.k) }) : h("b", { text: fmt(t.k - ce) })) : "Ceiling ", t.k > g.k ? (t.k <= ce ? " to your ceiling" : " past your ceiling") : h("b", { text: fmt(ce) })));
   }
   // movement
-  const m = S.move || {}; $("steps").textContent = m.steps == null ? "–" : fmt(m.steps); $("steps-l").textContent = m.steps == null ? (IS_IOS ? "Sync Apple Health to see steps" : "Steps arrive from your iPhone") : "steps";
+  const m = S.move || {}; $("steps").textContent = m.steps == null ? "–" : fmt(m.steps); $("steps-l").textContent = m.steps == null ? (IS_IOS ? "Sync Apple Health to see steps" : "Add steps, or sync from your phone") : "steps";
   const w = $("workouts"); clear(w);
   (m.workouts || []).forEach((x) => w.append(h("span", { class: "chip" }, icon("barbell"), `${String(x.type).replace("_", " ")} · ${fmt(x.minutes)} min`, x.source === "manual" ? h("button", { "aria-label": "Remove " + x.type, style: "border:0;background:none;padding:0 0 0 4px;color:var(--mut);cursor:pointer", onclick: () => act(() => tool("delete_activity", { id: x.id }), "Removed") }, icon("x", "bold")) : null)));
-  $("sync-health").href = runShortcut(null, "today"); $("sync-health").hidden = !IS_IOS; $("sync-health").parentElement.style.gridTemplateColumns = IS_IOS ? "1fr 1fr" : "1fr";
+  $("sync-health").href = runShortcut(null, "today"); $("sync-health").hidden = !IS_IOS; $("add-steps").hidden = IS_IOS; $("sync-health").parentElement.style.gridTemplateColumns = "1fr 1fr";
   // entries
   const en = $("entries"); clear(en);
   if (!d) { $("ecount").textContent = ""; en.append(h("div", { class: "empty" }, icon("sun-horizon"), "Your day starts with a weigh-in.")); return; }
@@ -480,6 +482,7 @@ function renderYou() {
     cell("signpost", "k", "Show me around", "Replay the quick tour", h("i", { class: "ph ph-caret-right muted" }), () => { store.set("chop_tour_done", 0); showWelcome(); }));
   // health
   g = $("g-health"); clear(g);
+  if (IS_ANDROID) { g.append(h("h3", { text: "Health Connect" })); androidHealth(g, me); return; }
   g.append(h("h3", { text: "Apple Health" }));
   const hk = (me.tokens || []).find((t) => t.name === HKEY);
   const connected = hk && hk.last_used_at;
@@ -498,6 +501,43 @@ function renderYou() {
       cell("download-simple", "k", "1. Add the Chop Health shortcut", "Opens the Shortcuts app. Tap Add Shortcut.", CFG.healthShortcutUrl ? h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthShortcutUrl, target: "_blank" }, "Add") : h("span", { class: "sub", text: "Coming soon" })),
       cell("link", "p", "2. Connect", hk ? "Not connected yet: the shortcut ran but didn't finish linking. Tap Connect to try again." : "Chop opens the shortcut once to link it. Tap Allow when iPhone asks about Health.", h("button", { class: "btn k sm", text: hk ? "Try again" : "Connect", onclick: connectHealth })));
   }
+}
+/* Manual steps (Android without the helper app yet, laptops, or a missed day) */
+function stepsSheet() {
+  const today = todayStr(), y = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+  let day = today;
+  const seg = h("div", { class: "seg", role: "group", "aria-label": "Day" }, h("button", { "aria-pressed": "true", text: "Today", onclick: (e) => pick(e, today) }), h("button", { "aria-pressed": "false", text: "Yesterday", onclick: (e) => pick(e, y) }));
+  function pick(e, d) { day = d; seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget))); }
+  const inp = h("input", { inputmode: "numeric", placeholder: "e.g. 8420", "aria-label": "Steps" });
+  openSheet("Add steps", h("div", { style: "display:grid;gap:14px" },
+    h("div", { class: "sub", text: IS_ANDROID ? "Copy the number from your phone's step counter (Google Fit, Samsung Health, Fitbit). The Chop Health app for Android will do this for you." : "Copy the number from your phone or watch. Steps above 5,000 count toward your maintenance estimate." }),
+    seg, inp,
+    h("button", { class: "btn k", text: "Save steps", onclick: async () => {
+      const n = Math.round(num(inp.value.replace(/[^0-9.]/g, "")) || 0); if (n <= 0 || n > 120000) { toast("Enter your step count"); return; }
+      closeSheet(); try { await withBusy("Saving steps…", () => tool("health_sync", { date: day, steps: n })); await reload(); toast(n.toLocaleString() + " steps saved"); } catch (e) { toast(e.message); }
+    } })));
+  setTimeout(() => inp.focus(), 250);
+}
+function androidHealth(g, me) {
+  const ak = (me.tokens || []).find((t) => t.name === AKEY), linked = ak && ak.last_used_at;
+  if (linked) {
+    g.append(cell("heartbeat", "p", "Connected to Health Connect", "Last synced " + shortD(ak.last_used_at) + ". The Chop Health app brings steps in and sends weight and finished days to Health Connect every night."),
+      cell("arrows-clockwise", "f", "Reconnect", "If syncing stops working", h("button", { class: "btn ghost sm", text: "Reconnect", onclick: connectAndroid })));
+    return;
+  }
+  g.append(h("div", { class: "cell", style: "display:block" }, h("div", { class: "sub", text: "On Android, health data lives in Health Connect, which only installed apps can reach. A small Chop Health app does the syncing: steps in, weight and food out." })),
+    cell("download-simple", "k", "1. Install Chop Health", CFG.androidHelperUrl ? "From the link, then open it once." : "Coming soon. Until then, add steps by hand below.", CFG.androidHelperUrl ? h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.androidHelperUrl, target: "_blank" }, "Get it") : h("span", { class: "sub", text: "Soon" })),
+    cell("link", "p", "2. Connect", "Chop hands the app your private key. Allow Health Connect when asked.", h("button", { class: CFG.androidHelperUrl ? "btn k sm" : "btn ghost sm", text: "Connect", onclick: connectAndroid })),
+    cell("sneaker-move", "c", "Add steps by hand", "Works on any phone or laptop", h("i", { class: "ph ph-caret-right muted" }), stepsSheet));
+}
+async function connectAndroid() {
+  if (!CFG.androidHelperUrl) { toast("The Android app isn't out yet. Add steps by hand for now."); return; }
+  try {
+    for (const t of (S.me?.tokens || []).filter((t) => t.name === AKEY)) await api("/api/tokens/delete", { id: t.id });
+    const r = await withBusy("Preparing Health Connect…", () => api("/api/tokens", { name: AKEY }), "Chop Health opens next");
+    // Android intent: opens the Chop Health app with the key; falls back to the download page if it isn't installed.
+    location.href = "intent://connect?key=" + encodeURIComponent(r.token) + "#Intent;scheme=chophealth;package=" + (CFG.androidHelperPackage || "online.chop.health") + ";S.browser_fallback_url=" + encodeURIComponent(CFG.androidHelperUrl) + ";end";
+  } catch (e) { toast(e.message); }
 }
 function automationSheet() {
   openSheet("Make it automatic", h("div", { style: "display:grid;gap:14px" },
@@ -554,6 +594,7 @@ $("send").addEventListener("click", send);
 $("msg").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
 $("manual").addEventListener("click", manualSheet);
 $("log-workout").addEventListener("click", workoutSheet);
+$("add-steps").addEventListener("click", stepsSheet);
 $("photo").addEventListener("change", (e) => onPhoto(e.target.files && e.target.files[0]));
 $("fq").addEventListener("input", (e) => { S.fq = e.target.value; renderFoods(); });
 $("fseg").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.ff = b.dataset.f; render(); });
