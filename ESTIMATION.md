@@ -80,3 +80,10 @@ Tag every rate with where it came from:
 - **est.** (a component build or a stand-in from a similar food)
 
 Show `est.` in the reply and in the food's source, so it can be replaced when a label turns up.
+
+
+## Eaten before? Use those figures first (17 Dec 2026)
+Order for any food: saved library → **past meals** (things logged before but never saved, from the day logs) → label → USDA / FAO-WAFCT → component build.
+- In-app AI: the parse prompt lists up to 60 past meals (per 100 g when weighed) and is told to reuse them before any estimate.
+- MCP: `past_meals(query)` returns them; rule 1 says to call it when `search_foods` finds nothing.
+- Different varieties are different foods ("white chocolate sauce" ≠ "Chocolate sauce"). The server re-checks any match where the user's words include one the saved name doesn't.

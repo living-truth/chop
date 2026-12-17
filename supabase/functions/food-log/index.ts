@@ -7,6 +7,7 @@
 // The AI never does arithmetic: it names foods and amounts; this file calculates.
 
 import { callOne } from "./providers.ts";
+import { oddMatches, pastMeals } from "./match.ts";
 import { sb, DEFAULT_GEMINI_KEY, DEFAULT_GEMINI_MODELS, SHARED_AI_DAILY, enc, hex, sha256, b64, unb64, seal, unseal } from "./env.ts";
 
 
@@ -319,6 +320,11 @@ const TOOLS: Record<string, Tool> = {
     inputSchema: { type: "object", properties: { date: { type: "string" } }, required: ["date"] }, readOnly: true,
     run: async (x, a) => (await sb.from("days").select("*").eq("user_id", x.uid).eq("date", String(a.date)).maybeSingle()).data ?? { note: "No log for that date." },
   },
+  past_meals: {
+    description: "Foods the user ate before that are NOT in the saved library (custom entries and estimates never saved), newest first, with the figures used then (per 100 g when weighed). Call this when search_foods finds nothing, BEFORE any online estimate, and reuse those figures.",
+    inputSchema: { type: "object", properties: { query: { type: "string" }, days: { type: "number" } } }, readOnly: true,
+    run: async (x, a) => pastMeals(await pastDays(x, Math.min(Number(a.days) || 365, 730)), await getFoods(x), String(a.query ?? ""), 30),
+  },
   search_foods: {
     description: "The user's saved food library with exact rates. ALWAYS check here first and use these rates; only estimate a food that is not saved. Without a query, returns every food.",
     inputSchema: { type: "object", properties: { query: { type: "string" } } }, readOnly: true,
@@ -602,30 +608,22 @@ async function aiChain(x: Ctx, prompt: string, image?: { data: string; mime: str
     : "No AI linked yet. Add one in You, AI agents.";
   throw Object.assign(new Error(msg), { tried });
 }
-// Words in what the user said for an item that the matched library food doesn't cover (e.g. "white" in "white chocolate sauce" vs "Chocolate sauce").
-const SKIP = new Set("a an and of the with my some raw cooked boiled fried grilled baked roasted fresh plain g gm gms gram grams kg ml l piece pieces slice slices cup cups tbsp tsp spoon spoons pack packs bowl plate serving servings small medium large big half whole x in on for about around".split(" "));
-async function oddMatches(x: Ctx, res: { items?: { said?: string; foodId?: string | null }[] }) {
-  const items = (res?.items ?? []).filter((i) => i?.foodId && i?.said);
-  if (!items.length) return [];
-  const fs = new Map((await getFoods(x)).map((f) => [f.id, f]));
-  const out: string[] = [];
-  for (const i of items) {
-    const f = fs.get(String(i.foodId)); if (!f) continue;
-    const known = [f.name, f.id, ...f.aliases].join(" ").toLowerCase().replace(/[^a-z0-9]+/g, " ");
-    const words = String(i.said).toLowerCase().replace(/[^a-z\s-]+/g, " ").split(/[\s-]+/).filter((w) => w.length > 1 && !SKIP.has(w));
-    const miss = words.filter((w) => { const st = w.replace(/(es|s)$/, ""); return !known.includes(w) && !(st.length > 2 && known.includes(st)); });
-    if (miss.length) out.push(`"${i.said}" matched to "${f.name}" (extra: ${miss.join(", ")})`);
-  }
-  return out;
+async function pastDays(x: Ctx, n = 120) {
+  const since = new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+  return ((await sb.from("days").select("date,entries").eq("user_id", x.uid).gte("date", since)).data ?? []) as { date: string; entries: Entry[] }[];
 }
 async function parsePrompt(x: Ctx, text: string) {
-  const [fs, d] = await Promise.all([getFoods(x), openDay(x)]);
+  const [fs, d, pd] = await Promise.all([getFoods(x), openDay(x), pastDays(x)]);
+  const past = pastMeals(pd, fs).map((m) => `${m.name} | ${m.date} | ${m.per100 ? `per 100g: ${m.per100.k} kcal / ${m.per100.p}P / ${m.per100.c}C / ${m.per100.f}F` : `as logged${m.qty ? ` (x${m.qty})` : ""}: ${m.k} kcal / ${m.p}P / ${m.c}C / ${m.f}F`}`).join("\n");
   const lib = fs.map((f) => `${f.id} | ${f.name}${f.aliases.length ? " | aka " + f.aliases.join(", ") : ""} | ${f.basis === "unit" ? "per " + (f.unit ?? "unit") : "per " + f.per + "g" + (f.unit ? ` (${f.unit} = ${f.unit_grams}g)` : "")}${f.bone_in ? " | bone-in" : ""}${f.recipe ? " | recipe" : ""}`).join("\n");
   const ents = d?.entries.length ? d.entries.map((e, i) => `${i} | ${e.name}${e.foodId ? " | foodId " + e.foodId : ""}`).join("\n") : "(none)";
   return `You turn one food-log message into JSON. The server does all arithmetic; you only identify foods, amounts and intent. Never invent a rate for a food in the library.
 
 LIBRARY (id | name | aliases | basis | flags):
 ${lib || "(empty)"}
+
+PAST MEALS (eaten before but not in the library; name | date | figures used then):
+${past || "(none)"}
 
 TODAY'S ENTRIES (index | name):
 ${ents}
@@ -643,10 +641,11 @@ Rules:
 - Bone-in foods: stated bone weight in "bone" (grams); "boneless"/"meat only" means "bone":"none"; else "bone":"default".
 - Airfry drip grams go in "drip_g" (midpoint of a range).
 - Raw vs cooked: if the message says raw or cooked and the library food is the other state, it is NOT a match. Use a newFood in the right state, or ask.
+- A food not in the library but in PAST MEALS (same food, same variety): reuse those figures before any other estimate. newFood with the per-100 g rate from that line (or "basis":"unit","per":1 with its totals when it was logged without a weight), "conf":"est", "source":"your log on <date>".
 - A food not in the library: foodId null and "newFood": {"name":s,"aliases":[s],"basis":"g"|"unit","per":100,"unit":null,"unit_grams":null,"k":n,"p":n,"c":n,"f":n,"bone_in":false,"conf":"label"|"db"|"est","source":s}. Rates are per 100 g (or per unit) of the food in the state it was weighed. Estimate them with ESTIMATING below.
 
 ESTIMATING A NEW FOOD (follow in order):
-1. Source, first that fits: the label in the message; USDA FoodData Central (Foundation/SR Legacy); for Ghanaian and West African foods the FAO/INFOODS West African Food Composition Table 2019; the brand's or restaurant's published nutrition; else a component build (step 4). If none fits, set "ask".
+1. Source, first that fits: the label in the message; the user's own PAST MEALS; USDA FoodData Central (Foundation/SR Legacy); for Ghanaian and West African foods the FAO/INFOODS West African Food Composition Table 2019; the brand's or restaurant's published nutrition; else a component build (step 4). If none fits, set "ask".
 2. Match the state to the weight: raw weight uses a raw rate; cooked weight uses the cooked rate for that method (boiled, fried, grilled, stewed). Fried foods use a fried entry (it includes absorbed oil).
 3. Bone-in meat: set bone_in true and give the rate for meat plus skin; the server removes the bone share.
 4. Mixed dishes (stew, jollof, waakye, loaded fries, sandwich): split into components with weight shares, combine their rates into one per-100 g rate, and write the shares in "source" (e.g. "est.: fries 50% USDA, chicken 30%, cheese 8%, mayo/ketchup 12%").
@@ -674,7 +673,7 @@ Read per 100 g if shown, else per serving with its grams. Reply JSON only:
 // ---------- MCP ----------
 const MCP_INSTRUCTIONS = [
   "Chop: the user's personal food, weight and movement log. Follow these rules every time.",
-  "1. Before logging, call search_foods and use the saved rate. If a food isn't saved, ask for the nutrition label or use a reputable source (USDA FoodData Central; the FAO/INFOODS West African table for Ghanaian dishes), say it's an estimate, and offer to save it with save_food.",
+  "1. Before logging, call search_foods and use the saved rate. If a food isn't saved, call past_meals and reuse the figures from when they ate it before (offer to save it). Only if it was never eaten before, ask for the nutrition label or use a reputable source (USDA FoodData Central; the FAO/INFOODS West African table for Ghanaian dishes), say it's an estimate, and offer to save it with save_food.",
   "2. Never compute macros yourself: pass foodId plus grams or qty to log_food and let the server calculate.",
   "3. Bone-in chicken: pass the raw weight; the server applies the user's bone share unless they give the bone weight (bone). Air-fried with drip: pass drip_g.",
   "4. 'Can I fit X' or 'how much X can I have': use plan_only or how_much_can_i_have and log nothing.",
@@ -802,7 +801,7 @@ Deno.serve(async (req) => {
       try {
         const prompt = await parsePrompt(x, String(text ?? ""));
         let r = await aiChain(x, prompt);
-        const odd = await oddMatches(x, r.result);
+        const odd = oddMatches(await getFoods(x), r.result);
         if (odd.length) { // a word the user said isn't in the matched food's name: ask the AI once more to check
           try { r = await aiChain(x, prompt + `\n\nCHECK: these matches look wrong because the user's words name something the library food's name does not: ${odd.join("; ")}. If the user's words are a different variety or food, set foodId null and give a newFood named with their words. Keep the id only if it truly is the same food.`); } catch { /* keep first answer */ }
         }
