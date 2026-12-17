@@ -205,6 +205,13 @@ function previewParse(o) {
     const eds = (Array.isArray(o.edits) ? o.edits : []).filter((x) => d.entries[num(x.index)]); if (!eds.length) return showMessage("I couldn't tell which entry to change.");
     S.pending = { type: "edit", edits: eds }; return renderPending();
   }
+  if (intent === "recipe") {
+    const ls = (Array.isArray(o.items) ? o.items : []).map(lineFrom).filter(Boolean);
+    if (!ls.length) return showMessage("I couldn't find the ingredients. List what went into the pot, with weights.");
+    const r = o.recipe || {}, ex = r.id ? foodById(String(r.id)) : null;
+    S.pending = { type: "recipe", lines: ls, ai: o._ai, recipe: { name: String(r.name || ex?.name || "My dish"), id: ex?.recipe ? ex.id : null, cooked: num(r.cooked_g), gross: num(r.pot_gross_g), tare: num(r.pot_tare_g) ?? store.get("chop_pot_tare", null), portion: num(r.portion_g) } };
+    return renderPending();
+  }
   const lines = (Array.isArray(o.items) ? o.items : []).map(lineFrom).filter(Boolean);
   if (intent === "plan") lines.forEach((l) => { if (l.grams == null && l.qty == null) l.solve = true; });
   const drip = num(o.drip_g);
@@ -227,6 +234,7 @@ function renderPending() {
     pv.append(h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "btn k", text: "Apply", onclick: commit }), h("button", { class: "btn ghost", text: "Discard", onclick: hidePv })));
     return;
   }
+  if (p.type === "recipe") return renderRecipe(pv, p);
   const isPlan = p.type === "plan"; pv.append(h("h3", { text: isPlan ? "Just planning, nothing logged yet" : "Check before logging" }));
   const tot = { k: 0, p: 0, c: 0, f: 0 };
   p.lines.forEach((l, idx) => {
@@ -235,7 +243,7 @@ function renderPending() {
     const isUnit = l.food.basis === "unit";
     const inp = h("input", { inputmode: "decimal", "aria-label": "Amount for " + l.food.name, value: String(isUnit ? (l.qty ?? 1) : (l.grams ?? "")) });
     inp.addEventListener("change", () => { const v = num(inp.value); if (isUnit) l.qty = v; else { l.grams = v; l.qty = null; } renderPending(); });
-    const tag = l.isNew ? h("span", { class: "tag new", text: "New · estimate" }) : h("span", { class: "tag" + (l.food.confidence === "est" ? " est" : ""), text: l.food.confidence === "label" ? "Your label" : l.food.confidence === "est" ? "Saved estimate" : "Saved rate" });
+    const tag = l.isNew ? h("span", { class: "tag new", text: "New · estimate" }) : h("span", { class: "tag" + (l.food.confidence === "est" ? " est" : ""), text: l.food.confidence === "label" ? "Your label" : l.food.confidence === "est" ? "Saved estimate" : l.food.confidence === "recipe" ? "Your recipe" : "Saved rate" });
     const row = h("div", { class: "pvrow" },
       h("div", null, h("div", { class: "nm", text: l.food.name }), h("div", { class: "src" }, tag, h("span", { text: (c.note ? c.note + " · " : "") + (l.solved ? "fills what's left today" : "") }))),
       h("div", { class: "amt" }, inp, h("span", { text: isUnit ? (l.food.unit || "unit") : "g" })),
@@ -341,15 +349,16 @@ function workoutSheet() {
 /* ---------- FOODS ---------- */
 function renderFoods() {
   const box = $("flist"); clear(box); const q = S.fq.toLowerCase();
-  const list = S.foods.filter((f) => (S.ff === "all" || (S.ff === "label" ? f.confidence === "label" : f.confidence === "est")) && (!q || f.name.toLowerCase().includes(q) || (f.aliases || []).some((a) => a.toLowerCase().includes(q)))).sort((a, b) => a.name.localeCompare(b.name));
+  const list = S.foods.filter((f) => (S.ff === "all" || f.confidence === S.ff) && (!q || f.name.toLowerCase().includes(q) || (f.aliases || []).some((a) => a.toLowerCase().includes(q)))).sort((a, b) => a.name.localeCompare(b.name));
   if (!list.length) { box.append(h("div", { class: "empty" }, icon("bowl-food"), S.foods.length ? "No match." : "No saved foods yet.")); return; }
-  list.forEach((f) => box.append(h("button", { class: "list-row", onclick: () => foodSheet(f) }, foodTile(f.name), h("div", null, h("div", { class: "t1", text: f.name }), h("div", { class: "t2 num", text: rateText(f) })), h("span", { class: "tag" + (f.confidence === "est" ? " est" : ""), text: f.confidence === "label" ? "Label" : f.confidence === "est" ? "Est." : "Data" }))));
+  list.forEach((f) => box.append(h("button", { class: "list-row", onclick: () => foodSheet(f) }, foodTile(f.name), h("div", null, h("div", { class: "t1", text: f.name }), h("div", { class: "t2 num", text: rateText(f) })), h("span", { class: "tag" + (f.confidence === "est" ? " est" : ""), text: f.confidence === "label" ? "Label" : f.confidence === "est" ? "Est." : f.confidence === "recipe" ? "Recipe" : "Data" }))));
 }
 function foodSheet(f, msg) {
   const isNew = !f.id;
   const basis = h("select", { id: "e-basis" }, h("option", { value: "g", text: "Per grams" }), h("option", { value: "unit", text: "Per unit (piece, bag, patty)" })); basis.value = f.basis || "g";
   const bone = h("input", { type: "checkbox", id: "e-bone" }); bone.checked = !!f.bone_in;
-  openSheet(isNew ? "New food" : "Edit food", msg ? h("div", { class: "flag", style: "margin:0 0 12px", text: msg }) : null,
+  const rec = f.recipe ? h("div", { class: "flag", style: "margin:0 0 12px", text: `Your recipe: ${fmt(f.recipe.cooked_g)} g cooked from ${(f.recipe.ingredients || []).join(", ")}${f.recipe.made ? " (" + shortD(f.recipe.made) + ")" : ""}. Cooked it again? Use Cook a batch with the same name and the rate updates.` }) : null;
+  openSheet(isNew ? "New food" : "Edit food", msg ? h("div", { class: "flag", style: "margin:0 0 12px", text: msg }) : rec,
     h("div", { style: "display:grid;gap:12px" }, fld("e-name", "Name", f.name), fld("e-al", "Other names, comma separated", (f.aliases || []).join(", ")),
       h("div", { class: "g2" }, h("div", null, h("label", { class: "f", for: "e-basis", text: "Rate is" }), basis), fld("e-per", "Per g (or 1 unit)", f.per ?? 100, { inputmode: "decimal" })),
       h("div", { class: "g2" }, fld("e-unit", "Unit name", f.unit), fld("e-ug", "Grams per unit", f.unit_grams, { inputmode: "decimal" })),
@@ -544,6 +553,79 @@ async function connectAndroid() {
     // Android intent: opens the Chop Health app with the key; falls back to the download page if it isn't installed.
     location.href = "intent://connect?key=" + encodeURIComponent(r.token) + "#Intent;scheme=chophealth;package=" + (CFG.androidHelperPackage || "online.chop.health") + ";S.browser_fallback_url=" + encodeURIComponent(CFG.androidHelperUrl) + ";end";
   } catch (e) { toast(e.message); }
+}
+/* ---------- Batch cooking: weigh what goes in, weigh the cooked pot ---------- */
+function renderRecipe(pv, p) {
+  const R = p.recipe, calm = !!P().calm_mode;
+  const name = h("input", { value: R.name, "aria-label": "Dish name", placeholder: "Dish name" }); name.addEventListener("input", () => (R.name = name.value));
+  pv.append(h("h3", { text: R.id ? "Cooked again: " + R.name : "Batch cooking" }),
+    h("div", { class: "sub", style: "margin:-4px 0 10px", text: "Everything that went into the pot. Chop divides it by the cooked weight, so any portion you weigh later is exact." }), name);
+  const tot = { k: 0, p: 0, c: 0, f: 0 };
+  p.lines.forEach((l, idx) => {
+    const c = calc(l.food, l); tot.k += c.k; tot.p += c.p; tot.c += c.c; tot.f += c.f;
+    const isUnit = l.food.basis === "unit";
+    const inp = h("input", { inputmode: "decimal", "aria-label": "Amount for " + l.food.name, value: String(isUnit ? (l.qty ?? 1) : (l.grams ?? "")) });
+    inp.addEventListener("change", () => { const v = num(inp.value); if (isUnit) l.qty = v; else { l.grams = v; l.qty = null; } renderPending(); });
+    const tag = l.isNew ? h("span", { class: "tag new", text: "New · estimate" }) : h("span", { class: "tag" + (l.food.confidence === "est" ? " est" : ""), text: l.food.confidence === "label" ? "Your label" : l.food.confidence === "est" ? "Saved estimate" : "Saved rate" });
+    pv.append(h("div", { class: "pvrow" },
+      h("div", null, h("div", { class: "nm", text: l.food.name }), h("div", { class: "src" }, tag, c.note ? h("span", { text: c.note }) : null)),
+      h("div", { class: "amt" }, inp, h("span", { text: isUnit ? (l.food.unit || "unit") : "g" })),
+      h("div", { class: "mac num" }, h("span", { class: "chip", style: "background:var(--kT);color:var(--k2)", text: fmt(c.k) + " kcal" }), h("span", { class: "chip", style: "background:var(--pT);color:var(--p2)", text: "P " + fmt(c.p, 1) }),
+        h("button", { class: "btn ghost sm", style: "margin-left:auto;min-height:32px", text: "Remove", onclick: () => { p.lines.splice(idx, 1); if (!p.lines.length) hidePv(); else renderPending(); } }))));
+  });
+  const field = (label, val, ph) => { const i = h("input", { inputmode: "decimal", value: val == null ? "" : String(val), placeholder: ph, "aria-label": label }); return [i, h("div", null, h("label", { class: "f", text: label }), i)]; };
+  const [cooked, cookedF] = field("Cooked weight, food only (g)", R.cooked ?? (R.gross != null && R.tare != null ? R.gross - R.tare : null), "e.g. 1500");
+  const [gross, grossF] = field("Pot with food (g)", R.gross, "optional");
+  const [tare, tareF] = field("Empty pot (g)", R.tare, "remembered");
+  const [portion, portionF] = field("Eating some now? (g)", R.portion, "optional");
+  const out = h("div", { class: "pvtot num" });
+  const upd = () => {
+    R.gross = num(gross.value); R.tare = num(tare.value); R.portion = num(portion.value);
+    if (R.gross != null && R.tare != null && document.activeElement !== cooked) cooked.value = String(Math.round(R.gross - R.tare));
+    R.cooked = num(cooked.value); clear(out);
+    if (!R.cooked || R.cooked <= 0) { out.append(h("b", { text: "Batch: " + fmt(tot.k) + " kcal" }), h("div", { class: "sub", text: "Add the cooked weight to get the rate per 100 g." })); return; }
+    const per = (v) => (v / R.cooked) * 100, pk = R.portion ? (tot.k * R.portion) / R.cooked : null;
+    out.append(h("b", { text: fmt(per(tot.k)) + " kcal per 100 g" }), h("div", { class: "sub", text: `P ${fmt(per(tot.p), 1)} · C ${fmt(per(tot.c), 1)} · F ${fmt(per(tot.f), 1)} per 100 g. Whole pot ${fmt(tot.k)} kcal in ${fmt(R.cooked)} g.` + (pk != null && !calm ? ` Your ${fmt(R.portion)} g: ${fmt(pk)} kcal.` : "") }));
+  };
+  [cooked, gross, tare, portion].forEach((i) => i.addEventListener("input", upd));
+  pv.append(h("div", { class: "wgrid", style: "display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px" }, h("div", { style: "grid-column:1 / -1" }, cookedF), grossF, tareF, h("div", { style: "grid-column:1 / -1" }, portionF)), out);
+  upd();
+  if (p.lines.some((l) => l.isNew)) pv.append(h("div", { class: "flag", text: "New ingredients use the AI's estimate and are saved to your foods." }));
+  if (p.ai) pv.append(h("div", { class: "sub", style: "margin-top:8px", text: "Read by " + p.ai.provider + " · " + p.ai.model }));
+  pv.append(h("div", { class: "sub", style: "margin-top:8px", text: "Skip water and salt. Log bone-in meat on its own, not in the pot." }),
+    h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "btn k", text: R.id ? "Update recipe" : "Save recipe", onclick: () => commitRecipe(p) }), h("button", { class: "btn ghost", text: "Discard", onclick: hidePv })));
+}
+async function commitRecipe(p) {
+  const R = p.recipe, cooked = num(R.cooked);
+  if (!cooked || cooked <= 0) { toast("Add the cooked weight of the whole pot"); return; }
+  if (R.portion && !openDay()) { toast("Log your morning weight first, or clear the portion"); return; }
+  if (R.tare != null) store.set("chop_pot_tare", R.tare);
+  try {
+    const r = await withBusy("Saving your recipe…", async () => {
+      const ingredients = [];
+      for (const l of p.lines) {
+        let id = l.food.id;
+        if (!id) { const f = l.food; const s = await tool("save_food", { name: f.name, aliases: f.aliases, basis: f.basis, per: f.per, unit: f.unit, unit_grams: f.unit_grams, k: f.k, p: f.p, c: f.c, f: f.f, bone_in: f.bone_in, source: f.source, conf: f.conf || "est" }); id = s.created; }
+        ingredients.push({ foodId: id, grams: l.grams, qty: l.qty, bone: l.bone });
+      }
+      const res = await tool("build_recipe", { name: (R.name || "").trim() || "My dish", id: R.id || undefined, ingredients, cooked_g: cooked, pot_gross_g: R.gross ?? undefined, pot_tare_g: R.tare ?? undefined });
+      if (R.portion) await tool("log_food", { items: [{ foodId: res.saved, grams: R.portion }] });
+      return res;
+    });
+    hidePv(); $("msg").value = ""; await reload();
+    toast(R.portion ? `Saved ${r.name} and logged ${fmt(R.portion)} g` : `Saved ${r.name}: ${fmt(r.per_100g.k)} kcal per 100 g`);
+  } catch (e) { toast(e.message); }
+}
+function cookSheet() {
+  const ta = h("textarea", { rows: 5, placeholder: "Rice and peas: 500g raw rice, 200g raw black-eyed peas, 40g oil. Pot with food 2350g, empty pot 850g" });
+  openSheet("Cook a batch", h("div", { style: "display:grid;gap:12px" },
+    h("ol", { class: "steps" },
+      h("li", { text: "Weigh each ingredient as it goes into the pot, raw." }),
+      h("li", { text: "When it's cooked, weigh the pot with the food, and the empty pot once. Chop remembers the empty pot." }),
+      h("li", { text: "Write it below. Chop saves the dish, and every portion you weigh from it is exact." })),
+    ta,
+    h("div", { class: "sub", text: "Skip water and salt. Log bone-in meat on its own, not in the pot. Cooking the same dish again updates it." }),
+    h("button", { class: "btn k", text: "Read it", onclick: async () => { const t = ta.value.trim(); if (!t) { toast("List what went into the pot"); return; } closeSheet(); go("today"); $("msg").value = "Batch cooking: " + t; await send(); } })));
 }
 /* ---------- Export: every day as Excel and PDF ---------- */
 const LIB = {
@@ -832,6 +914,7 @@ $("log-workout").addEventListener("click", workoutSheet);
 $("add-steps").addEventListener("click", stepsSheet);
 $("photo").addEventListener("change", (e) => onPhoto(e.target.files && e.target.files[0]));
 $("fq").addEventListener("input", (e) => { S.fq = e.target.value; renderFoods(); });
+$("cookbtn").addEventListener("click", cookSheet);
 $("fseg").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.ff = b.dataset.f; render(); });
 $("fadd").addEventListener("click", () => foodSheet({ id: null, name: "", aliases: [], basis: "g", per: 100, confidence: "label" }));
 $("range").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.range = b.dataset.r; render(); });

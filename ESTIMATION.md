@@ -35,6 +35,13 @@ Never make up a rate. If none of these fits, ask one short question, such as whi
 5. Save the dish as a food so the next log uses the same rate. Update it when the person corrects the mix.
 6. Oil: Ghanaian stews and shito get most of their energy from oil. Use the saved rate rather than a plain tomato-sauce value.
 
+### Dishes you cooked yourself: batch cooking (the most accurate way)
+1. Weigh each ingredient raw as it goes into the pot. Skip water and salt.
+2. When it's cooked, weigh the pot with the food and the empty pot. The difference is the cooked weight.
+3. Chop adds up the ingredients and divides by the cooked weight to get a rate per 100 g (`build_recipe`, or Foods → Cook a batch). Water gained or lost in cooking is handled automatically.
+4. Log each serving by its cooked weight. Cooking the same dish again updates its rate from that day; past days keep theirs.
+5. Bone-in meat stays out of the pot calculation, because the bones would count in the cooked weight. Log the meat on its own.
+
 ## 5. Counts and portions
 
 - Use the label's serving weight or the table's standard portion for "2 eggs" or "1 bag".

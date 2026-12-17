@@ -261,7 +261,8 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
   <div class="card" style="padding:12px">
     <div class="row"><div style="position:relative;flex:1"><i class="ph ph-magnifying-glass" style="position:absolute;left:14px;top:14px;color:var(--mut);font-size:19px"></i><input id="fq" placeholder="Search your foods" aria-label="Search foods" style="padding-left:42px"></div>
     <button class="icon-btn" id="fadd" aria-label="Add a food" style="background:var(--k);color:var(--onk)"><i class="ph-bold ph-plus"></i></button></div>
-    <div class="seg" id="fseg" role="group" aria-label="Filter" style="margin-top:10px"><button data-f="all" aria-pressed="true">All</button><button data-f="label" aria-pressed="false">Labels</button><button data-f="est" aria-pressed="false">Estimates</button></div>
+    <div class="seg" id="fseg" role="group" aria-label="Filter" style="margin-top:10px"><button data-f="all" aria-pressed="true">All</button><button data-f="label" aria-pressed="false">Labels</button><button data-f="est" aria-pressed="false">Estimates</button><button data-f="recipe" aria-pressed="false">Recipes</button></div>
+    <button class="btn ghost" id="cookbtn" type="button" style="width:100%;margin-top:10px"><i class="ph-duotone ph-cooking-pot"></i>Cook a batch</button>
   </div>
   <div class="card" id="foodlib"><div id="flist"></div></div>
   <p class="sub" style="margin:0 6px">Your AI checks this list first. Send a label photo from Today when a product changes: the new rate applies from that day and past days keep their numbers.</p>
@@ -415,7 +416,7 @@ ol.steps li::before{content:counter(s);width:28px;height:28px;border-radius:50%;
 
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
-<script src="config.js?v=1797498586"></script>
-<script src="app.js?v=1797498586"></script>
+<script src="config.js?v=1797500805"></script>
+<script src="app.js?v=1797500805"></script>
 </body>
 </html>

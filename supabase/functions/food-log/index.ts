@@ -46,7 +46,7 @@ function must<T>(r: { data: T; error: { message: string } | null }): T { if (r.e
 
 // ---------- types ----------
 interface Profile { user_id: string; display_name: string | null; k: number; p: number; c: number; f: number; ceiling: number | null; height_cm: number | null; age: number | null; sex: string | null; bone_share: number; calm_mode: boolean; tz?: string; body_fat_pct?: number | null }
-interface Food { id: string; name: string; aliases: string[]; basis: "g" | "unit"; per: number; unit: string | null; unit_grams: number | null; k: number; p: number; c: number; f: number; bone_in: boolean; source: string | null; conf: string; history: unknown[]; updated?: string }
+interface Food { id: string; name: string; aliases: string[]; basis: "g" | "unit"; per: number; unit: string | null; unit_grams: number | null; k: number; p: number; c: number; f: number; bone_in: boolean; source: string | null; conf: string; history: unknown[]; updated?: string; recipe?: Record<string, unknown> | null }
 interface Entry { name: string; k: number; p: number; c: number; f: number; foodId?: string; grams?: Num; qty?: Num; src?: string }
 interface Day { user_id: string; date: string; weight_start: Num; closed: boolean; entries: Entry[]; tk: Num; tp: Num; tc: Num; tf: Num; k: number; p: number; c: number; f: number; est_out?: Num }
 interface Ctx { uid: string; profile: Profile; tz: string; via: "token" | "account" }
@@ -297,7 +297,7 @@ const TOOLS: Record<string, Tool> = {
     run: async (x, a) => {
       const q = String(a.query ?? "").toLowerCase().trim(); const words = q.split(/\s+/).filter(Boolean);
       return (await getFoods(x)).filter((f) => !q || words.some((w) => f.name.toLowerCase().includes(w) || f.aliases.some((al) => al.toLowerCase().includes(w))))
-        .map((f) => ({ id: f.id, name: f.name, aliases: f.aliases, rate: rateText(f), basis: f.basis, per: f.per, k: f.k, p: f.p, c: f.c, f: f.f, unit: f.unit, unit_grams: f.unit_grams, bone_in: f.bone_in, confidence: f.conf, source: f.source, history: f.history }));
+        .map((f) => ({ id: f.id, name: f.name, aliases: f.aliases, rate: rateText(f), basis: f.basis, per: f.per, k: f.k, p: f.p, c: f.c, f: f.f, unit: f.unit, unit_grams: f.unit_grams, bone_in: f.bone_in, confidence: f.conf, source: f.source, history: f.history , recipe: f.recipe ? { cooked_g: (f.recipe as { cooked_g?: number }).cooked_g ?? null, made: (f.recipe as { made?: string }).made ?? null, ingredients: ((f.recipe as { ingredients?: { name: string }[] }).ingredients ?? []).map((g) => g.name) } : null}));
     },
   },
   log_food: {
@@ -375,12 +375,45 @@ const TOOLS: Record<string, Tool> = {
       return { closed_day: closed, opened: d.date, weight_start: kg };
     },
   },
+  build_recipe: {
+    description: "Batch cooking: turn a pot's ingredients into one saved food. Give each ingredient as it went into the pot (foodId plus grams or qty; raw weights use raw rates) and the cooked weight of the whole batch: cooked_g, or pot_gross_g (pot with the food) and pot_tare_g (empty pot). The server totals the ingredients, divides by the cooked weight and saves a per-100 g food; pass id to update the same dish next time it's cooked (old rate kept in history). Water and other zero-calorie ingredients can be left out. Bone-in meat should be logged separately, not as an ingredient, because bones stay in the pot weight. Then log portions with log_food by their cooked grams. preview true returns the numbers without saving.",
+    inputSchema: { type: "object", properties: {
+      name: { type: "string" }, id: { type: "string" }, aliases: { type: "array", items: { type: "string" } },
+      ingredients: { type: "array", items: itemSchema }, cooked_g: { type: "number" }, pot_gross_g: { type: "number" }, pot_tare_g: { type: "number" }, preview: { type: "boolean" } }, required: ["name", "ingredients"] },
+    run: async (x, a) => {
+      const fs = await getFoods(x), items = (Array.isArray(a.ingredients) ? a.ingredients : []) as Item[];
+      if (!items.length) throw new Error("List the ingredients that went into the pot.");
+      const parts = items.map((it) => {
+        const food = fs.find((f) => f.id === String(it.foodId));
+        if (!food) throw new Error(`Unknown foodId "${it.foodId}". Call search_foods, or save_food first.`);
+        return { ...calc(food, it, Number(x.profile.bone_share)), foodId: food.id, grams: num(it.grams), qty: num(it.qty) };
+      });
+      const gross = num(a.pot_gross_g), tare = num(a.pot_tare_g);
+      const cooked = num(a.cooked_g) ?? (gross != null && tare != null ? gross - tare : null);
+      if (cooked == null || cooked <= 0) throw new Error("Give the cooked weight of the whole batch: cooked_g, or the pot with food (pot_gross_g) and the empty pot (pot_tare_g).");
+      const tot = totals(parts), rawG = parts.reduce((s, p) => s + (p.grams ?? 0), 0);
+      const per = (v: number) => Math.round((v / cooked) * 1000) / 10; // per 100 g, one decimal
+      const rate = { k: per(tot.k), p: per(tot.p), c: per(tot.c), f: per(tot.f) };
+      const warn = rawG && (cooked < rawG * 0.4 || cooked > rawG * 6) ? `The cooked weight (${Math.round(cooked)} g) is unusual for ${Math.round(rawG)} g of ingredients. Check the pot weights.` : null;
+      const recipe = { cooked_g: Math.round(cooked), pot_gross_g: gross, pot_tare_g: tare, made: dayIn(x.tz),
+        ingredients: parts.map((p) => ({ foodId: p.foodId, name: p.name, grams: p.grams, qty: p.qty, k: r1(p.k), p: r1(p.p), c: r1(p.c), f: r1(p.f) })),
+        totals: { k: r1(tot.k), p: r1(tot.p), c: r1(tot.c), f: r1(tot.f) } };
+      const out = { name: String(a.name), per_100g: rate, batch: recipe.totals, cooked_g: recipe.cooked_g, ingredients: recipe.ingredients, warning: warn };
+      if (a.preview) return { preview: true, ...out };
+      const existing = a.id ? fs.find((f) => f.id === String(a.id)) : fs.find((f) => f.recipe && f.name.toLowerCase() === String(a.name).toLowerCase());
+      const saved = await TOOLS.save_food.run(x, { id: existing?.id, name: String(a.name), aliases: Array.isArray(a.aliases) ? a.aliases : existing?.aliases ?? [String(a.name).toLowerCase()],
+        basis: "g", per: 100, ...rate, bone_in: false, conf: "recipe", source: `Your recipe: ${recipe.cooked_g} g cooked from ${recipe.ingredients.map((i) => i.name).join(", ")}` }) as { created?: string; updated?: string };
+      const id = saved.created ?? saved.updated ?? existing?.id;
+      must(await sb.from("foods").update({ recipe }).eq("user_id", x.uid).eq("id", id));
+      return { saved: id, ...out, next: `Log portions by cooked weight: log_food with foodId "${id}".` };
+    },
+  },
   save_food: {
     description: "Add a food, or update a saved food's rate from a new label (pass its id). The old rate goes to history and the new one applies from today; past days keep their numbers.",
     inputSchema: { type: "object", properties: {
       id: { type: "string" }, name: { type: "string" }, aliases: { type: "array", items: { type: "string" } }, basis: { type: "string", enum: ["g", "unit"] }, per: { type: "number" },
       unit: { type: "string" }, unit_grams: { type: "number" }, k: { type: "number" }, p: { type: "number" }, c: { type: "number" }, f: { type: "number" },
-      bone_in: { type: "boolean" }, source: { type: "string" }, conf: { type: "string", enum: ["label", "db", "est"] } }, required: ["name", "k"] },
+      bone_in: { type: "boolean" }, source: { type: "string" }, conf: { type: "string", enum: ["label", "db", "est", "recipe"] } }, required: ["name", "k"] },
     run: async (x, a) => {
       const fs = await getFoods(x), t = dayIn(x.tz); const old = a.id ? fs.find((f) => f.id === String(a.id)) : undefined;
       const v: Partial<Food> = {
@@ -531,7 +564,7 @@ async function aiChain(x: Ctx, prompt: string, image?: { data: string; mime: str
 }
 async function parsePrompt(x: Ctx, text: string) {
   const [fs, d] = await Promise.all([getFoods(x), openDay(x)]);
-  const lib = fs.map((f) => `${f.id} | ${f.name}${f.aliases.length ? " | aka " + f.aliases.join(", ") : ""} | ${f.basis === "unit" ? "per " + (f.unit ?? "unit") : "per " + f.per + "g" + (f.unit ? ` (${f.unit} = ${f.unit_grams}g)` : "")}${f.bone_in ? " | bone-in" : ""}`).join("\n");
+  const lib = fs.map((f) => `${f.id} | ${f.name}${f.aliases.length ? " | aka " + f.aliases.join(", ") : ""} | ${f.basis === "unit" ? "per " + (f.unit ?? "unit") : "per " + f.per + "g" + (f.unit ? ` (${f.unit} = ${f.unit_grams}g)` : "")}${f.bone_in ? " | bone-in" : ""}${f.recipe ? " | recipe" : ""}`).join("\n");
   const ents = d?.entries.length ? d.entries.map((e, i) => `${i} | ${e.name}${e.foodId ? " | foodId " + e.foodId : ""}`).join("\n") : "(none)";
   return `You turn one food-log message into JSON. The server does all arithmetic; you only identify foods, amounts and intent. Never invent a rate for a food in the library.
 
@@ -562,12 +595,13 @@ ESTIMATING A NEW FOOD (follow in order):
 6. "conf": "label" for a label, "db" for a table entry, "est" for a component build or stand-in. "source" names the table or label, plus any assumption.
 - New label values for a library food: intent "rate", "rates":[{"id":id,"basis":"g","per":100,"k":n,"p":n,"c":n,"f":n}].
 - A workout ("swam 40 minutes", "football for an hour"): intent "activity", "activities":[{"type":s,"minutes":n,"intensity":"light"|"moderate"|"vigorous"}].
-- intent: "plan" (can I fit / how much can I have / I'll have), "log", "edit", "rate", "activity", "question" (short neutral answer in "reply").
+- Batch cooking (ingredients that went into a pot, plus the pot or cooked weight): intent "recipe", "recipe":{"name":s,"id":library recipe id if it's the same dish else null,"cooked_g":n|null,"pot_gross_g":n|null,"pot_tare_g":n|null,"portion_g":n|null} and the ingredients in "items" (same shape as log items, raw weights matched to raw foods). Leave out water and salt. Bone-in meat is not an ingredient: log it as a normal item instead. portion_g is a serving eaten now, if one is mentioned.
+- intent: "plan" (can I fit / how much can I have / I'll have), "log", "edit", "rate", "activity", "recipe", "question" (short neutral answer in "reply").
 - How much X can I have: item with grams and qty null.
 - edit: "edits":[{"index":n,"action":"delete"} or {"index":n,"action":"set_amount","grams":n,"qty":null,"foodId":id}].
 - If essential info is missing, set "ask" to one short question.
 
-JSON shape: {"intent":"log","items":[{"foodId":"cassava","grams":284,"qty":null,"bone":"default","newFood":null}],"drip_g":null,"edits":[],"rates":[],"activities":[],"ask":null,"reply":null}`;
+JSON shape: {"intent":"log","items":[{"foodId":"cassava","grams":284,"qty":null,"bone":"default","newFood":null}],"drip_g":null,"edits":[],"rates":[],"activities":[],"recipe":null,"ask":null,"reply":null}`;
 }
 async function labelPrompt(x: Ctx, note: string) {
   const fs = await getFoods(x);
@@ -593,6 +627,7 @@ const MCP_INSTRUCTIONS = [
   "10. Be neutral about food: no warnings, guilt or praise.",
   "11. If an amount is ambiguous (raw or cooked, grams), ask one short question before logging.",
   "12. Estimating a food that isn't saved: (a) source order: the label, the user's earlier logs, USDA FoodData Central, FAO/INFOODS West African table 2019 for Ghanaian foods, the brand's published nutrition, else a component build; never invent a rate. (b) Match raw or cooked to how it was weighed; a raw-weighed food needs a raw rate. (c) Mixed dishes: split into components with weight shares and write the shares in the source. (d) Check 4P + 4C + 9F is within about 10% of kcal and that kcal per 100 g is plausible for the food type. (e) Save it with save_food (conf label, db or est) before log_food, so the next log uses the same rate. Mark estimates as est. in the reply.",
+  "13. Batch cooking (he weighs what goes into a pot, then the cooked pot): call build_recipe with each ingredient as it went in (raw weights, raw rates) and the cooked weight (cooked_g, or pot with food minus the empty pot). Leave out water; log bone-in meat separately. It saves the dish as a per-100 g food; log servings with log_food by cooked grams. When he cooks the same dish again, pass its id so the rate updates.",
 ].join("\n");
 async function handleRpc(x: Ctx, msg: { id?: unknown; method: string; params?: Record<string, unknown> }) {
   const reply = (result: unknown) => ({ jsonrpc: "2.0", id: msg.id, result });
