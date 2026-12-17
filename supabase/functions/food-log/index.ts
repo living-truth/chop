@@ -602,6 +602,22 @@ async function aiChain(x: Ctx, prompt: string, image?: { data: string; mime: str
     : "No AI linked yet. Add one in You, AI agents.";
   throw Object.assign(new Error(msg), { tried });
 }
+// Words in what the user said for an item that the matched library food doesn't cover (e.g. "white" in "white chocolate sauce" vs "Chocolate sauce").
+const SKIP = new Set("a an and of the with my some raw cooked boiled fried grilled baked roasted fresh plain g gm gms gram grams kg ml l piece pieces slice slices cup cups tbsp tsp spoon spoons pack packs bowl plate serving servings small medium large big half whole x in on for about around".split(" "));
+async function oddMatches(x: Ctx, res: { items?: { said?: string; foodId?: string | null }[] }) {
+  const items = (res?.items ?? []).filter((i) => i?.foodId && i?.said);
+  if (!items.length) return [];
+  const fs = new Map((await getFoods(x)).map((f) => [f.id, f]));
+  const out: string[] = [];
+  for (const i of items) {
+    const f = fs.get(String(i.foodId)); if (!f) continue;
+    const known = [f.name, f.id, ...f.aliases].join(" ").toLowerCase().replace(/[^a-z0-9]+/g, " ");
+    const words = String(i.said).toLowerCase().replace(/[^a-z\s-]+/g, " ").split(/[\s-]+/).filter((w) => w.length > 1 && !SKIP.has(w));
+    const miss = words.filter((w) => { const st = w.replace(/(es|s)$/, ""); return !known.includes(w) && !(st.length > 2 && known.includes(st)); });
+    if (miss.length) out.push(`"${i.said}" matched to "${f.name}" (extra: ${miss.join(", ")})`);
+  }
+  return out;
+}
 async function parsePrompt(x: Ctx, text: string) {
   const [fs, d] = await Promise.all([getFoods(x), openDay(x)]);
   const lib = fs.map((f) => `${f.id} | ${f.name}${f.aliases.length ? " | aka " + f.aliases.join(", ") : ""} | ${f.basis === "unit" ? "per " + (f.unit ?? "unit") : "per " + f.per + "g" + (f.unit ? ` (${f.unit} = ${f.unit_grams}g)` : "")}${f.bone_in ? " | bone-in" : ""}${f.recipe ? " | recipe" : ""}`).join("\n");
@@ -619,7 +635,10 @@ DAY SO FAR: ${JSON.stringify(summary(d, x.profile))}
 MESSAGE: ${JSON.stringify(text)}
 
 Rules:
-- Match each food to a library id when clearly the same food. Library wins.
+- Match each food to a library id only when it is the same food: same type, variety and flavour. Library wins for the same food.
+- A word that names a different variety makes it a DIFFERENT food, even if the rest matches: "white chocolate sauce" and "milk chocolate sauce" are not "Chocolate sauce"; "dark chocolate" is not "Milk chocolate"; "strawberry yogurt" is not "Plain yogurt"; "chicken drumstick" is not "Chicken thigh"; "diet coke" is not "Coca-Cola". Use a newFood named with the user's words (or ask).
+- Two items in one message that the user names differently are two different foods; never map both to the same id unless the user's words are the same food.
+- Put the user's own words for each item in "said" (e.g. "white chocolate sauce").
 - Grams go in "grams"; counts go in "qty". "50g protein powder" means 50 g of dry powder.
 - Bone-in foods: stated bone weight in "bone" (grams); "boneless"/"meat only" means "bone":"none"; else "bone":"default".
 - Airfry drip grams go in "drip_g" (midpoint of a range).
@@ -641,7 +660,7 @@ ESTIMATING A NEW FOOD (follow in order):
 - edit: "edits":[{"index":n,"action":"delete"} or {"index":n,"action":"set_amount","grams":n,"qty":null,"foodId":id}].
 - If essential info is missing, set "ask" to one short question.
 
-JSON shape: {"intent":"log","items":[{"foodId":"cassava","grams":284,"qty":null,"bone":"default","newFood":null}],"drip_g":null,"edits":[],"rates":[],"activities":[],"recipe":null,"ask":null,"reply":null}`;
+JSON shape: {"intent":"log","items":[{"said":"cassava","foodId":"cassava","grams":284,"qty":null,"bone":"default","newFood":null}],"drip_g":null,"edits":[],"rates":[],"activities":[],"recipe":null,"ask":null,"reply":null}`;
 }
 async function labelPrompt(x: Ctx, note: string) {
   const fs = await getFoods(x);
@@ -780,7 +799,15 @@ Deno.serve(async (req) => {
     }
     if (path === "/api/parse" && req.method === "POST") {
       const { text } = await req.json();
-      try { const r = await aiChain(x, await parsePrompt(x, String(text ?? ""))); return json({ ...r.result, _ai: r.used, _tried: r.tried }); }
+      try {
+        const prompt = await parsePrompt(x, String(text ?? ""));
+        let r = await aiChain(x, prompt);
+        const odd = await oddMatches(x, r.result);
+        if (odd.length) { // a word the user said isn't in the matched food's name: ask the AI once more to check
+          try { r = await aiChain(x, prompt + `\n\nCHECK: these matches look wrong because the user's words name something the library food's name does not: ${odd.join("; ")}. If the user's words are a different variety or food, set foodId null and give a newFood named with their words. Keep the id only if it truly is the same food.`); } catch { /* keep first answer */ }
+        }
+        return json({ ...r.result, _ai: r.used, _tried: r.tried });
+      }
       catch (e) { return json({ error: (e as Error).message, tried: (e as { tried?: unknown }).tried ?? [] }, 502); }
     }
     if (path === "/api/label" && req.method === "POST") {
