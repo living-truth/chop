@@ -538,6 +538,12 @@ const TOOLS: Record<string, Tool> = {
       return must(await sb.from("profiles").select("*").eq("user_id", x.uid).single());
     },
   },
+  get_activities: {
+    description: "Workouts logged by hand or from Apple Health over the last N days (date, type, minutes, intensity, source).",
+    inputSchema: { type: "object", properties: { days: { type: "number" } } }, readOnly: true,
+    run: async (x, a) => must(await sb.from("activities").select("id,date,type,minutes,intensity,source").eq("user_id", x.uid)
+      .gte("date", new Date(Date.now() - Math.min(400, num(a.days) ?? 60) * 86400000).toISOString().slice(0, 10)).order("date")),
+  },
   get_health_days: {
     description: "What Apple Health (or Health Connect) sent per day: steps, weight from scales or other apps, food other apps logged (in_k etc., Chop's own excluded) and menstrual flow. For trends and cycle-aware answers; menstrual data only when the user raises it or asks.",
     inputSchema: { type: "object", properties: { days: { type: "number" } } }, readOnly: true,

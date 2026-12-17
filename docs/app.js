@@ -60,7 +60,8 @@ async function connectHealth() {
 }
 async function reload() {
   const today = await tool("get_today", {}); // opens today's log if the 6 am rollover is due
-  const [days, foods, me, hd] = await Promise.all([tool("get_history", { days: 400, entries: true }), tool("search_foods", {}), api("/api/me"), tool("get_health_days", { days: 120 }).catch(() => [])]);
+  const [days, foods, me, hd, acts] = await Promise.all([tool("get_history", { days: 400, entries: true }), tool("search_foods", {}), api("/api/me"), tool("get_health_days", { days: 120 }).catch(() => []), tool("get_activities", { days: 120 }).catch(() => [])]);
+  S.acts = (acts || []).map((a) => ({ ...a, date: String(a.date).slice(0, 10) }));
   S.health = (hd || []).map((r) => ({ ...r, date: String(r.date).slice(0, 10) }));
   S.days = days.map((d) => ({ ...d, date: String(d.date).slice(0, 10) })).sort((a, b) => (a.date < b.date ? -1 : 1));
   S.foods = foods; S.move = today.movement; S.me = me; S.maint = null;
@@ -433,12 +434,24 @@ function renderDays() {
     const mini = h("div", { class: "mini" }); [["k", t.k, g.k], ["p", t.p, g.p], ["c", t.c, g.c], ["f", t.f, g.f]].forEach(([k, a, b]) => mini.append(h("span", null, h("i", { style: `width:${Math.min(100, b ? a / b * 100 : 0)}%;background:var(--${k})` }))));
     const bal = d.est_out != null ? Math.round((t.k - d.est_out) / 10) * 10 : null;
     const el = h("div", { class: "day" }, h("button", { "aria-expanded": open ? "true" : "false", onclick: () => { S.open[d.date] = !open; renderDays(); } },
-      h("div", { class: "dt" }, wk(d.date) + " " + shortD(d.date).split(" ").pop(), h("small", { text: d.closed ? (d.weight_start ? fmt(d.weight_start, 2) + " kg" : "no weigh-in") : "open" })),
+      h("div", { class: "dt" }, wk(d.date) + " " + shortD(d.date).split(" ").pop(), h("small", { text: !d.closed ? "open" : d.weight_start ? fmt(d.weight_start, 2) + " kg" : ((S.health || []).find((r) => r.date === d.date)?.steps != null ? fmt((S.health || []).find((r) => r.date === d.date).steps) + " steps" : "no weigh-in") })),
       h("div", null, h("div", { class: "num", style: "font-weight:650", text: fmt(t.k) + " kcal" }), mini),
       bal == null ? h("span") : h("span", { class: "chip num", style: bal >= 0 ? "background:var(--cT);color:var(--c2)" : "background:var(--pT);color:var(--p2)", title: "vs estimated maintenance", text: (bal > 0 ? "+" : "") + fmt(bal) })));
-    if (open) el.append(h("div", { class: "detail" }, h("div", null, "P ", h("b", { class: "num", text: fmt(t.p) + "/" + fmt(g.p) + "g" }), "  C ", h("b", { class: "num", text: fmt(t.c) + "/" + fmt(g.c) + "g" }), "  F ", h("b", { class: "num", text: fmt(t.f) + "/" + fmt(g.f) + "g" })),
-      bal != null ? h("div", null, "Estimated maintenance ", h("b", { class: "num", text: "~" + fmt(d.est_out) }), bal >= 0 ? " · " + fmt(bal) + " above" : " · " + fmt(-bal) + " below") : null,
-      ...(d.entries || []).map((e) => h("div", null, h("b", { class: "num", text: fmt(e.k) }), "  " + String(e.name).split(" (")[0]))));
+    if (open) {
+      const hd = (S.health || []).find((r) => r.date === d.date) || {}, wo = (S.acts || []).filter((a) => a.date === d.date);
+      const facts = [
+        ["sneaker-move", hd.steps != null ? fmt(hd.steps) + " steps" : "No steps synced"],
+        ...wo.map((a) => ["barbell", String(a.type).replace(/_/g, " ") + " " + fmt(a.minutes) + " min" + (a.source === "manual" ? "" : " (Apple Health)")]),
+        ["scales", d.weight_start ? fmt(d.weight_start, 2) + " kg weigh-in" : hd.weight_kg != null ? fmt(hd.weight_kg, 2) + " kg (Apple Health)" : "No weigh-in"],
+        ...(hd.in_k ? [["devices", fmt(hd.in_k) + " kcal logged in other apps"]] : []),
+        ...(hd.cycle_flow && hd.cycle_flow !== "none" && !store.get("chop_cycle_off", 0) ? [["drop", "Period (" + hd.cycle_flow + ")"]] : []),
+      ];
+      el.append(h("div", { class: "detail" },
+        h("div", { class: "dfacts" }, ...facts.map(([ic, tx]) => h("span", { class: "chip" }, icon(ic), " " + tx))),
+        h("div", null, "Eaten ", h("b", { class: "num", text: fmt(t.k) + " / " + fmt(g.k) + " kcal" }), "  P ", h("b", { class: "num", text: fmt(t.p) + "/" + fmt(g.p) + "g" }), "  C ", h("b", { class: "num", text: fmt(t.c) + "/" + fmt(g.c) + "g" }), "  F ", h("b", { class: "num", text: fmt(t.f) + "/" + fmt(g.f) + "g" })),
+        bal != null ? h("div", null, "Estimated maintenance ", h("b", { class: "num", text: "~" + fmt(d.est_out) }), bal >= 0 ? " · " + fmt(bal) + " above" : " · " + fmt(-bal) + " below") : null,
+        (d.entries || []).length ? h("div", { class: "dlist" }, ...(d.entries || []).map((e) => h("div", { class: "drow" }, h("span", { text: String(e.name).split(" (")[0] }), h("span", { class: "num sub", text: `${fmt(e.k)} kcal · P ${fmt(e.p, 1)} · C ${fmt(e.c, 1)} · F ${fmt(e.f, 1)}` })))) : h("div", { class: "sub", text: "No food logged in Chop." })));
+    }
     box.append(el);
   });
   if (pages > 1) pg.append(h("button", { class: "btn ghost sm", text: "Newer", disabled: S.page <= 1, onclick: () => { S.page--; renderDays(); } }), h("span", { class: "sub num", text: S.page + " / " + pages }), h("button", { class: "btn ghost sm", text: "Older", disabled: S.page >= pages, onclick: () => { S.page++; renderDays(); } }));

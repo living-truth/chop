@@ -306,7 +306,7 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
   <div class="card maint" id="maint"></div>
 
   <div class="card">
-    <div class="row between" style="margin-bottom:4px"><h2>Days</h2><div class="seg" id="sort" role="group" aria-label="Sort"><button data-s="desc" aria-pressed="true">Newest</button><button data-s="asc" aria-pressed="false">Oldest</button></div></div>
+    <div class="row between" style="margin-bottom:4px"><h2>Previous days</h2><div class="seg" id="sort" role="group" aria-label="Sort"><button data-s="desc" aria-pressed="true">Newest</button><button data-s="asc" aria-pressed="false">Oldest</button></div></div>
     <div id="days"></div>
     <div class="row between" id="pager" style="margin-top:10px"></div>
   </div>
@@ -400,6 +400,8 @@ nav.tabbar button[aria-current="page"]{background:var(--kT);color:var(--k2)}
 .hcard .ic{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:22px;background:var(--fT);color:var(--f2)}
 .hcard b{display:block;font-size:15px}.hcard .sub{font-size:13px}
 .hcard .acts{grid-column:1/-1;display:grid;grid-template-columns:1fr auto;gap:8px}
+.dfacts{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}.dfacts .chip{background:var(--card2);color:var(--ink2);display:inline-flex;align-items:center;gap:4px}
+.dlist{display:grid;gap:6px;margin-top:8px}.drow{display:grid;gap:1px}.drow .sub{font-size:12.5px}
 ol.steps{margin:0;padding:0;list-style:none;counter-reset:s;display:grid;gap:10px}
 ol.steps li{counter-increment:s;display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start;font-size:14.5px;line-height:1.45}
 ol.steps li::before{content:counter(s);width:28px;height:28px;border-radius:50%;background:var(--card2);display:grid;place-items:center;font-weight:700;font-size:13px}
@@ -417,7 +419,7 @@ ol.steps li::before{content:counter(s);width:28px;height:28px;border-radius:50%;
 
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
-<script src="config.js?v=1797505743"></script>
-<script src="app.js?v=1797505743"></script>
+<script src="config.js?v=1797505945"></script>
+<script src="app.js?v=1797505945"></script>
 </body>
 </html>
