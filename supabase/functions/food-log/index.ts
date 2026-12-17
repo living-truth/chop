@@ -641,6 +641,8 @@ Rules:
 - Bone-in foods: stated bone weight in "bone" (grams); "boneless"/"meat only" means "bone":"none"; else "bone":"default".
 - Airfry drip grams go in "drip_g" (midpoint of a range).
 - Raw vs cooked: if the message says raw or cooked and the library food is the other state, it is NOT a match. Use a newFood in the right state, or ask.
+- If the message doesn't say raw or cooked and the library has the food in one state only, use that one. Don't ask.
+- Only ask when you truly can't log it (no amount at all, or two library foods fit equally). Never ask about something the library already settles.
 - A food not in the library but in PAST MEALS (same food, same variety): reuse those figures before any other estimate. newFood with the per-100 g rate from that line (or "basis":"unit","per":1 with its totals when it was logged without a weight), "conf":"est", "source":"your log on <date>".
 - A food not in the library: foodId null and "newFood": {"name":s,"aliases":[s],"basis":"g"|"unit","per":100,"unit":null,"unit_grams":null,"k":n,"p":n,"c":n,"f":n,"bone_in":false,"conf":"label"|"db"|"est","source":s}. Rates are per 100 g (or per unit) of the food in the state it was weighed. Estimate them with ESTIMATING below.
 
@@ -805,6 +807,7 @@ Deno.serve(async (req) => {
         if (odd.length) { // a word the user said isn't in the matched food's name: ask the AI once more to check
           try { r = await aiChain(x, prompt + `\n\nCHECK: these matches look wrong because the user's words name something the library food's name does not: ${odd.join("; ")}. If the user's words are a different variety or food, set foodId null and give a newFood named with their words. Keep the id only if it truly is the same food.`); } catch { /* keep first answer */ }
         }
+        const o = r.result as { intent?: string; ask?: string; items?: unknown[] }; console.log("parse", JSON.stringify({ intent: o?.intent, ask: o?.ask ?? null, items: o?.items?.length ?? 0, odd: odd.length }));
         return json({ ...r.result, _ai: r.used, _tried: r.tried });
       }
       catch (e) { return json({ error: (e as Error).message, tried: (e as { tried?: unknown }).tried ?? [] }, 502); }
