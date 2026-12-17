@@ -525,10 +525,11 @@ function renderYou() {
     g.append(cell("heartbeat", "p", "Connected", "Last synced " + shortD(hk.last_used_at) + ". Steps come in; weight and finished days go to Health.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: runShortcut(null, "you") }, "Sync now")),
       cell("clock-clockwise", "k", "Also sync at night (optional)", "Every in-app sync already runs both shortcuts. This adds a nightly run while Chop is closed", h("i", { class: "ph ph-caret-right muted" }), automationSheet),
       ...(CFG.healthExtrasUrl ? [extrasCell()] : []),
+      ...(needsShortcutUpdate() ? [cell("arrow-circle-up", "f", "Update Chop Health", "The new version also reads weight from scales, food from other apps and your cycle. About 30 seconds.", h("button", { class: "btn k sm", text: "Update", onclick: updateSheet }))] : []),
       cell("arrows-clockwise", "f", "Reconnect", "If syncing stops working", h("button", { class: "btn ghost sm", text: "Reconnect", onclick: connectHealth })));
   } else {
     g.append(h("div", { class: "cell", style: "display:block" }, h("div", { class: "sub", text: "Lets Chop read your daily steps (for the maintenance estimate) and save your weight and food to Apple Health. Two taps:" })),
-      cell("download-simple", "k", "1. Add the Chop Health shortcut", "Opens the Shortcuts app. Tap Add Shortcut.", CFG.healthShortcutUrl ? h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthShortcutUrl, target: "_blank" }, "Add") : h("span", { class: "sub", text: "Coming soon" })),
+      cell("download-simple", "k", "1. Add the Chop Health shortcut", "Opens the Shortcuts app. Tap Add Shortcut.", CFG.healthShortcutUrl ? h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthShortcutUrl, target: "_blank", onclick: () => store.set("chop_hs_ver", CFG.healthShortcutVersion || 1) }, "Add") : h("span", { class: "sub", text: "Coming soon" })),
       ...(CFG.healthExtrasUrl ? [cell("plus-circle", "c", "Optional: add Chop Health Extras", "Also reads weight from scales, food from other apps and your cycle. Add it before Connect.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthExtrasUrl, target: "_blank", onclick: () => store.set("chop_hx", true) }, "Add"))] : []),
       cell("link", "p", "2. Connect", hk ? "Not connected yet: the shortcut ran but didn't finish linking. Tap Connect to try again." : "Chop opens the shortcut once to link it. Tap Allow when iPhone asks about Health.", h("button", { class: "btn k sm", text: hk ? "Try again" : "Connect", onclick: connectHealth })));
   }
@@ -922,7 +923,7 @@ function healthPrompt(force) {
     h("div", { class: "sub", text: "Chop reads your daily steps from Apple Health (they feed your maintenance estimate) and saves your weight and food back to it. One shortcut does it all, about a minute to set up." }),
     h("div", { class: "group", style: "margin:0" },
       cell("download-simple", "k", "1. Add the Chop Health shortcut", "Opens Shortcuts. Tap Add Shortcut, then come back here.",
-        h("a", { class: "btn k sm", style: "text-decoration:none", href: CFG.healthShortcutUrl, target: "_blank", onclick: () => store.set("chop_hs_added", 1) }, "Add")),
+        h("a", { class: "btn k sm", style: "text-decoration:none", href: CFG.healthShortcutUrl, target: "_blank", onclick: () => { store.set("chop_hs_added", 1); store.set("chop_hs_ver", CFG.healthShortcutVersion || 1); } }, "Add")),
       cell("link", "p", "2. Connect", "Chop runs it once to link your account. Tap Allow when iPhone asks about Health.",
         h("button", { class: "btn ghost sm", text: tried ? "Try again" : "Connect", onclick: () => { closeSheet(); connectHealth(); } })),
       ...(CFG.healthExtrasUrl ? [cell("plus-circle", "f", "Optional: Chop Health Extras", "Also reads weight from scales, food from other apps and your cycle. Add it before Connect.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthExtrasUrl, target: "_blank", onclick: () => store.set("chop_hx", true) }, "Add"))] : []),
@@ -946,6 +947,16 @@ function extrasCell() {
   return h("div", null,
     cell("plus-circle", "c", "Extras: weight, other apps' food, cycle", on ? (at ? "On. Last read " + shortD(at) + ". Runs after each sync." : "On. Runs after each sync. Add the shortcut first if you haven't.") : "Off. Add Chop Health Extras, then turn this on.", h("span", { class: "switch" }, sw, h("span"))),
     !at ? cell("download-simple", "c", "Get Chop Health Extras", "Read-only. It never changes your Health data.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthExtrasUrl, target: "_blank", onclick: () => store.set("chop_hx", true) }, "Add")) : null);
+}
+const needsShortcutUpdate = () => IS_IOS && (CFG.healthShortcutVersion || 1) > 1 && !S.me?.profile?.health_extras_at && store.get("chop_hs_ver", 1) < (CFG.healthShortcutVersion || 1);
+function updateSheet() {
+  openSheet("Update Chop Health", h("div", { style: "display:grid;gap:14px" },
+    h("ol", { class: "steps" },
+      h("li", { text: "Open Shortcuts, press and hold Chop Health, and tap Delete." }),
+      h("li", { text: "Come back here and tap Get the new version, then Add Shortcut." }),
+      h("li", { text: "Tap Sync now. You don't need to reconnect: your key stays on this phone." })),
+    h("a", { class: "btn k", style: "text-decoration:none", href: CFG.healthShortcutUrl, target: "_blank", onclick: () => store.set("chop_hs_ver", CFG.healthShortcutVersion || 1) }, icon("download-simple"), "Get the new version"),
+    h("div", { class: "sub", text: "If you skip step 1, the new one is called \"Chop Health 2\". Delete the old one and rename it to Chop Health, because Chop runs it by that name." })));
 }
 function automationSheet() {
   openSheet("Make it automatic", h("div", { style: "display:grid;gap:14px" },
