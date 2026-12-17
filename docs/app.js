@@ -105,6 +105,7 @@ function renderToday() {
   document.body.classList.toggle("calm", calm);
   $("pre").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   renderWeighCard(d);
+  renderHealthCard();
   renderRecap();
   const rg = $("rings"), lg = $("legend"), ft = $("hero-foot"); clear(rg); clear(lg); clear(ft);
   if (!d) {
@@ -474,6 +475,9 @@ function renderYou() {
     openSheet("New connection key", fld("t-name", "Which app is it for?", "", { placeholder: "Claude, ChatGPT, Gemini, iPhone Shortcuts" }),
       h("button", { class: "btn k", style: "margin-top:12px;width:100%", text: "Create key", onclick: async (ev) => { if (ev.currentTarget.disabled) return; ev.currentTarget.disabled = true; try { const r = await api("/api/tokens", { name: $("t-name").value.trim() || "Connector" }); S.newToken = r.token; closeSheet(); await reload(); } catch (e) { toast(e.message); } } }));
   }));
+  // your data
+  g = $("g-data"); clear(g);
+  g.append(h("h3", { text: "Your data" }), cell("download-simple", "p", "Export your log", "Every day's food, weight, steps and workouts, as Excel or PDF", h("i", { class: "ph ph-caret-right muted" }), exportSheet));
   // appearance + help
   g = $("g-look"); clear(g);
   const th = store.get("chop_theme", "system");
@@ -539,15 +543,244 @@ async function connectAndroid() {
     location.href = "intent://connect?key=" + encodeURIComponent(r.token) + "#Intent;scheme=chophealth;package=" + (CFG.androidHelperPackage || "online.chop.health") + ";S.browser_fallback_url=" + encodeURIComponent(CFG.androidHelperUrl) + ";end";
   } catch (e) { toast(e.message); }
 }
+/* ---------- Export: every day as Excel and PDF ---------- */
+const LIB = {
+  xlsx: "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js",
+  jspdf: "https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js",
+  autotable: "https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js",
+};
+const libLoads = {};
+function loadScript(u) {
+  return (libLoads[u] ||= new Promise((res, rej) => {
+    const s = document.createElement("script"); s.src = u; s.async = true; s.onload = res;
+    s.onerror = () => { delete libLoads[u]; s.remove(); rej(new Error("Couldn't load the export tools. Check your connection and try again.")); };
+    document.head.append(s);
+  }));
+}
+const xr0 = (v) => (v == null || v === "" ? null : Math.round(Number(v)));
+const xr1 = (v) => (v == null || v === "" ? null : Math.round(Number(v) * 10) / 10);
+const longD = (s) => parseD(s).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+
+// One tidy model for both files: a row per calendar day (food, weight, steps, workouts), plus the food items and workouts.
+function exportModel(X, range) {
+  const today = todayStr();
+  const from = range === "all" ? "0000-00-00" : new Date(Date.parse(today) - (range - 1) * 86400000).toISOString().slice(0, 10);
+  const inR = (d) => d >= from && d <= today;
+  const days = (X.days || []).filter((d) => inR(d.date));
+  const byDay = Object.fromEntries(days.map((d) => [d.date, d]));
+  const steps = Object.fromEntries((X.steps || []).filter((r) => inR(r.date) && r.steps != null).map((r) => [r.date, Number(r.steps)]));
+  const acts = (X.activities || []).filter((a) => inR(a.date));
+  const actMin = {}; acts.forEach((a) => (actMin[a.date] = (actMin[a.date] || 0) + Number(a.minutes || 0)));
+  const dates = [...new Set([...Object.keys(byDay), ...Object.keys(steps), ...Object.keys(actMin)])].sort();
+  const rows = dates.map((date) => {
+    const d = byDay[date], has = d && (d.entries || []).length > 0;
+    return {
+      date, weight: d?.weight_start != null ? xr1(d.weight_start) : null, steps: steps[date] ?? null, workout: actMin[date] || null,
+      k: has ? xr0(d.k) : null, p: has ? xr1(d.p) : null, c: has ? xr1(d.c) : null, f: has ? xr1(d.f) : null,
+      goal: d?.tk != null ? xr0(d.tk) : null, vs: has && d?.tk != null ? xr0(d.k - d.tk) : null,
+      maint: d?.est_out != null ? xr0(d.est_out) : null,
+      status: d ? (d.closed ? "Closed" : "Open") : "Steps only",
+      entries: d?.entries || [],
+    };
+  });
+  const food = rows.filter((r) => r.k != null), closedFood = food.filter((r) => r.status === "Closed");
+  const avg = (a, key) => (a.length ? a.reduce((s, r) => s + (r[key] || 0), 0) / a.length : null);
+  const wts = rows.filter((r) => r.weight != null), stp = rows.filter((r) => r.steps != null);
+  return {
+    rows, acts, from: dates[0] || null, to: dates[dates.length - 1] || null,
+    sum: {
+      days: rows.length, foodDays: food.length,
+      kcal: xr0(avg(closedFood.length ? closedFood : food, "k")), protein: xr1(avg(closedFood.length ? closedFood : food, "p")),
+      steps: xr0(avg(stp, "steps")),
+      w0: wts[0]?.weight ?? null, w1: wts[wts.length - 1]?.weight ?? null, wFrom: wts[0]?.date, wTo: wts[wts.length - 1]?.date,
+    },
+  };
+}
+const fileStamp = () => todayStr();
+const who = () => P().display_name || (session?.user?.email || "").split("@")[0] || "Me";
+
+function buildXlsx(M) {
+  const X = window.XLSX, wb = X.utils.book_new();
+  const sheet = (aoa, widths) => { const ws = X.utils.aoa_to_sheet(aoa); ws["!cols"] = widths.map((w) => ({ wch: w })); if (aoa.length > 1) ws["!autofilter"] = { ref: ws["!ref"] }; return ws; };
+  const s = M.sum;
+  X.utils.book_append_sheet(wb, sheet([
+    ["Chop export"], [],
+    ["Name", who()], ["Exported", new Date().toLocaleString()], ["Range", M.from && M.to ? M.from + " to " + M.to : "No data"],
+    ["Days in range", s.days], ["Days with food logged", s.foodDays],
+    ["Average intake (kcal, closed days)", s.kcal], ["Average protein (g)", s.protein], ["Average steps", s.steps],
+    ["First weigh-in (kg)", s.w0, s.wFrom || ""], ["Latest weigh-in (kg)", s.w1, s.wTo || ""], ["Change (kg)", s.w0 != null && s.w1 != null ? xr1(s.w1 - s.w0) : null],
+    [], ["Goal", P().k + " kcal / " + P().p + "g protein / " + P().c + "g carbs / " + P().f + "g fat"], ["Ceiling (kcal)", P().ceiling ?? null],
+  ], [34, 26, 14]), "Summary");
+  X.utils.book_append_sheet(wb, sheet([
+    ["Date", "Morning weight (kg)", "Steps", "Workouts (min)", "kcal", "Protein (g)", "Carbs (g)", "Fat (g)", "Goal (kcal)", "vs goal (kcal)", "Est. maintenance (kcal)", "Status"],
+    ...M.rows.map((r) => [r.date, r.weight, r.steps, r.workout, r.k, r.p, r.c, r.f, r.goal, r.vs, r.maint, r.status]),
+  ], [12, 18, 9, 14, 8, 11, 10, 9, 11, 13, 21, 11]), "Days");
+  X.utils.book_append_sheet(wb, sheet([
+    ["Date", "Item", "kcal", "Protein (g)", "Carbs (g)", "Fat (g)"],
+    ...M.rows.flatMap((r) => r.entries.map((e) => [r.date, e.name, xr0(e.k), xr1(e.p), xr1(e.c), xr1(e.f)])),
+  ], [12, 46, 8, 11, 10, 9]), "Food log");
+  X.utils.book_append_sheet(wb, sheet([
+    ["Date", "Activity", "Minutes", "Intensity", "Source"],
+    ...M.acts.map((a) => [a.date, a.type, a.minutes, a.intensity, a.source]),
+  ], [12, 20, 9, 11, 14]), "Workouts");
+  const out = X.write(wb, { bookType: "xlsx", type: "array" });
+  return new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+
+// jsPDF's built-in fonts only cover Latin-1, so accents are folded and other symbols dropped.
+const lat1 = (v) => String(v ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[^\x00-\xFF]/g, "");
+const pf = (v, d = 0) => (v == null ? "" : Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }));
+function buildPdf(M) {
+  const { jsPDF } = window.jspdf, doc = new jsPDF({ unit: "pt", format: "a4" });
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), m = 40;
+  const OLIVE = [47, 58, 43], CREAM = [244, 242, 234], LEAF = [94, 138, 44], PAPER = [243, 240, 231], INK = [38, 48, 34], MUT = [124, 133, 116];
+  // header band
+  doc.setFillColor(...OLIVE); doc.rect(0, 0, W, 104, "F");
+  doc.setTextColor(...CREAM); doc.setFont("helvetica", "bold"); doc.setFontSize(24); doc.text("Chop", m, 50);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(11);
+  doc.text(lat1(who() + "  |  " + (M.from && M.to ? longD(M.from) + " - " + longD(M.to) : "No data in this range")), m, 72);
+  doc.setFontSize(9); doc.text("Food, weight, steps and workouts. Exported " + lat1(new Date().toLocaleString()), m, 88);
+  // summary tiles
+  const s = M.sum, tiles = [
+    ["Days", pf(s.days), s.foodDays + " with food"],
+    ["Avg intake", s.kcal != null ? pf(s.kcal) + " kcal" : "-", "goal " + pf(P().k)],
+    ["Avg protein", s.protein != null ? pf(s.protein, 1) + " g" : "-", "goal " + pf(P().p)],
+    ["Avg steps", s.steps != null ? pf(s.steps) : "-", "per day"],
+    ["Weight", s.w1 != null ? pf(s.w1, 2) + " kg" : "-", s.w0 != null && s.w1 != null ? (s.w1 - s.w0 >= 0 ? "+" : "") + pf(s.w1 - s.w0, 2) + " kg" : ""],
+  ];
+  const tw = (W - 2 * m - 4 * 8) / 5; let y = 124;
+  tiles.forEach(([t, v, sub], i) => {
+    const x = m + i * (tw + 8);
+    doc.setFillColor(...PAPER); doc.roundedRect(x, y, tw, 58, 6, 6, "F");
+    doc.setTextColor(...MUT); doc.setFontSize(8); doc.text(t.toUpperCase(), x + 9, y + 16);
+    doc.setTextColor(...INK); doc.setFont("helvetica", "bold"); doc.setFontSize(12.5); doc.text(lat1(v), x + 9, y + 35);
+    doc.setFont("helvetica", "normal"); doc.setTextColor(...MUT); doc.setFontSize(8); doc.text(lat1(sub), x + 9, y + 49);
+  });
+  y += 82;
+  const tbl = (opts) => doc.autoTable({
+    margin: { left: m, right: m, top: 48, bottom: 44 }, theme: "plain",
+    styles: { font: "helvetica", fontSize: 8.5, textColor: INK, cellPadding: { top: 4, bottom: 4, left: 5, right: 5 }, lineColor: [226, 222, 211], lineWidth: { bottom: 0.5 } },
+    headStyles: { fillColor: OLIVE, textColor: CREAM, fontStyle: "bold", lineWidth: 0 },
+    alternateRowStyles: { fillColor: [249, 248, 243] },
+    ...opts,
+  });
+  doc.setTextColor(...INK); doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.text("Day by day", m, y); y += 8;
+  const days = [...M.rows].reverse();
+  tbl({
+    startY: y,
+    head: [["Date", "Weight", "Steps", "Workout", "kcal", "P", "C", "F", "vs goal", "Maint.", ""]],
+    body: days.map((r) => [lat1(shortD(r.date) + " " + r.date.slice(0, 4)), r.weight != null ? pf(r.weight, 2) : "", pf(r.steps), r.workout ? r.workout + " min" : "", pf(r.k), pf(r.p, 1), pf(r.c, 1), pf(r.f, 1), r.vs != null ? (r.vs > 0 ? "+" : "") + pf(r.vs) : "", pf(r.maint), r.status === "Open" ? "open" : r.status === "Steps only" ? "steps" : ""]),
+    columnStyles: { 1: { halign: "right" }, 2: { halign: "right" }, 3: { halign: "right" }, 4: { halign: "right", fontStyle: "bold" }, 5: { halign: "right" }, 6: { halign: "right" }, 7: { halign: "right" }, 8: { halign: "right" }, 9: { halign: "right" }, 10: { textColor: MUT, fontSize: 7.5 } },
+  });
+  // food, one block per day (newest first)
+  const fd = days.filter((r) => r.entries.length);
+  if (fd.length) {
+    doc.addPage(); y = 56;
+    doc.setTextColor(...INK); doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.text("Food log", m, y); y += 14;
+    fd.forEach((r) => {
+      if (y > H - 130) { doc.addPage(); y = 56; }
+      doc.setFont("helvetica", "bold"); doc.setFontSize(10.5); doc.setTextColor(...LEAF); doc.text(lat1(longD(r.date)), m, y + 10);
+      doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(...MUT);
+      const meta = [r.weight != null ? pf(r.weight, 2) + " kg" : null, r.steps != null ? pf(r.steps) + " steps" : null, r.workout ? r.workout + " min workout" : null, r.status === "Open" ? "still open" : null].filter(Boolean).join("  |  ");
+      if (meta) doc.text(lat1(meta), W - m, y + 10, { align: "right" });
+      tbl({
+        startY: y + 16,
+        head: [["Item", "kcal", "Protein", "Carbs", "Fat"]],
+        body: [...r.entries.map((e) => [lat1(e.name), pf(e.k), pf(e.p, 1), pf(e.c, 1), pf(e.f, 1)]),
+          [{ content: "Total" + (r.goal ? "  (goal " + pf(r.goal) + ")" : ""), styles: { fontStyle: "bold" } }, { content: pf(r.k), styles: { fontStyle: "bold" } }, { content: pf(r.p, 1), styles: { fontStyle: "bold" } }, { content: pf(r.c, 1), styles: { fontStyle: "bold" } }, { content: pf(r.f, 1), styles: { fontStyle: "bold" } }]],
+        headStyles: { fillColor: PAPER, textColor: INK, fontStyle: "bold", lineWidth: 0 },
+        columnStyles: { 0: { cellWidth: "auto" }, 1: { halign: "right", cellWidth: 52 }, 2: { halign: "right", cellWidth: 52 }, 3: { halign: "right", cellWidth: 52 }, 4: { halign: "right", cellWidth: 46 } },
+      });
+      y = doc.lastAutoTable.finalY + 22;
+    });
+  }
+  // footer on every page
+  const n = doc.getNumberOfPages();
+  for (let i = 1; i <= n; i++) {
+    doc.setPage(i); doc.setFont("helvetica", "normal"); doc.setFontSize(8); doc.setTextColor(...MUT);
+    doc.text("Chop  |  " + lat1(who()), m, H - 22); doc.text(i + " / " + n, W - m, H - 22, { align: "right" });
+  }
+  return doc.output("blob");
+}
+
+// iPhone: the share sheet (Save to Files, AirDrop, Mail). Elsewhere: a normal download.
+async function saveFile(blob, name) {
+  const file = new File([blob], name, { type: blob.type });
+  if ((IS_IOS || IS_ANDROID) && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  const a = h("a", { href: URL.createObjectURL(blob), download: name, style: "display:none" }); document.body.append(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
+}
+
+async function exportData() {
+  const r = await fetch(String(CFG.supabaseUrl).replace(/\/$/, "") + "/functions/v1/chop-export", { headers: { authorization: "Bearer " + (session?.access_token || "") } });
+  const j = await r.json().catch(() => ({ error: "Bad response (" + r.status + ")" }));
+  if (!r.ok || j.error) throw new Error(j.error || "HTTP " + r.status);
+  return j;
+}
+function exportSheet() {
+  let range = "all", X = null;
+  const info = h("div", { class: "sub", text: "Getting your log…" });
+  const mk = (ic, label, kind) => h("button", { class: "btn " + (kind === "xlsx" ? "k" : "ghost"), disabled: true, style: "width:100%", onclick: () => run(kind) }, icon(ic), label);
+  const bx = mk("file-xls", "Excel (.xlsx)", "xlsx"), bp = mk("file-pdf", "PDF", "pdf");
+  const seg = h("div", { class: "seg", role: "group", "aria-label": "Range" }, ...[["all", "Everything"], [90, "90 days"], [30, "30 days"]].map(([v, l]) =>
+    h("button", { "aria-pressed": String(v === range), text: l, onclick: (e) => { range = v; seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget))); describe(); } })));
+  function describe() {
+    if (!X) return; const M = exportModel(X, range);
+    info.textContent = M.rows.length ? `${M.rows.length} days (${M.sum.foodDays} with food), ${shortD(M.from)} to ${shortD(M.to)}. Every day's weight, steps, workouts, totals and each food you logged.` : "Nothing logged in this range yet.";
+    bx.disabled = bp.disabled = !M.rows.length;
+  }
+  function run(kind) {
+    // Files are built synchronously inside the tap, so iPhone still allows the share sheet.
+    try {
+      const M = exportModel(X, range), base = "Chop export " + fileStamp() + (range === "all" ? "" : " last " + range + " days");
+      if (kind === "xlsx") saveFile(buildXlsx(M), base + ".xlsx"); else saveFile(buildPdf(M), base + ".pdf");
+    } catch (e) { toast("Export failed: " + e.message); }
+  }
+  openSheet("Export your log", h("div", { style: "display:grid;gap:14px" }, seg, info, bx, bp,
+    h("div", { class: "sub", text: IS_IOS ? "On iPhone, choose Save to Files, or send it by Mail or AirDrop." : "The file downloads to this device." })));
+  Promise.all([exportData(), loadScript(LIB.xlsx), loadScript(LIB.jspdf).then(() => loadScript(LIB.autotable))])
+    .then(([data]) => { X = data; describe(); })
+    .catch((e) => { info.textContent = e.message; });
+}
+/* ---------- Apple Health: prompt new iPhone users ---------- */
+const healthOn = () => { const t = (S.me?.tokens || []).find((x) => x.name === HKEY); return !!(t && t.last_used_at); };
+function healthPrompt(force) {
+  if (!IS_IOS || healthOn() || !S.me) return;
+  if (!force && store.get("chop_health_prompt", 0)) return;
+  store.set("chop_health_prompt", 1);
+  const tried = (S.me.tokens || []).some((t) => t.name === HKEY);
+  openSheet("Bring in your steps", h("div", { style: "display:grid;gap:12px" },
+    h("div", { class: "sub", text: "Chop reads your daily steps from Apple Health (they feed your maintenance estimate) and saves your weight and food back to it. One shortcut does it all, about a minute to set up." }),
+    h("div", { class: "group", style: "margin:0" },
+      cell("download-simple", "k", "1. Add the Chop Health shortcut", "Opens Shortcuts. Tap Add Shortcut, then come back here.",
+        h("a", { class: "btn k sm", style: "text-decoration:none", href: CFG.healthShortcutUrl, target: "_blank", onclick: () => store.set("chop_hs_added", 1) }, "Add")),
+      cell("link", "p", "2. Connect", "Chop runs it once to link your account. Tap Allow when iPhone asks about Health.",
+        h("button", { class: "btn ghost sm", text: tried ? "Try again" : "Connect", onclick: () => { closeSheet(); connectHealth(); } })),
+      cell("clock-clockwise", "c", "3. Make it automatic", "A nightly automation keeps it in sync", h("button", { class: "btn ghost sm", text: "Show me", onclick: automationSheet }))),
+    h("button", { class: "btn ghost", style: "width:100%", text: "Not now", onclick: closeSheet }),
+    h("div", { class: "sub", style: "text-align:center", text: "It's always in You \u2192 Apple Health." })));
+}
+function renderHealthCard() {
+  const c = $("healthcard"); clear(c);
+  const show = IS_IOS && S.me && !healthOn() && !store.get("chop_health_card_off", 0);
+  c.hidden = !show; if (!show) return;
+  c.append(h("div", { class: "ic" }, icon("heartbeat", "duotone")),
+    h("div", null, h("b", { text: "Connect Apple Health" }), h("div", { class: "sub", text: "Steps in, weight and food out. About a minute." })),
+    h("button", { class: "icon-btn", "aria-label": "Hide", style: "width:34px;height:34px;font-size:15px", onclick: () => { store.set("chop_health_card_off", 1); renderHealthCard(); toast("It's in You \u2192 Apple Health whenever you want it"); } }, icon("x", "bold")),
+    h("div", { class: "acts" }, h("button", { class: "btn k sm", text: "Set it up", onclick: () => healthPrompt(true) })));
+}
 function automationSheet() {
   openSheet("Make it automatic", h("div", { style: "display:grid;gap:14px" },
-    h("div", { class: "sub", text: "One-time setup on this iPhone. After this, your steps, weight and food stay in sync every night, even if you only log from your laptop or another AI." }),
+    h("div", { class: "sub", text: "One-time setup on this iPhone. After this, steps, weight and food stay in sync every night, even if you only log from your laptop or another AI." }),
     h("ol", { class: "steps" },
-      h("li", { text: "Open the Shortcuts app and tap Automation at the bottom." }),
-      h("li", { text: "Tap + (New Automation), then Time of Day." }),
-      h("li", { text: "Set 23:55, Daily, and choose Run Immediately. Tap Next." }),
-      h("li", { text: "Pick Chop Health from your shortcuts. Done." })),
-    h("div", { class: "sub", text: "Optional: add a second one around 09:00 so your weigh-in reaches Health in the morning." }),
+      h("li", { text: "Open Shortcuts and tap Automation at the bottom." }),
+      h("li", { text: "Tap + (or New Automation), then Time of Day." }),
+      h("li", { text: "Set 23:55 and Daily. Choose Run Immediately and turn off Notify When Run. Tap Next." }),
+      h("li", { text: "Pick Chop Health, then Done." }),
+      h("li", { text: "Tap the new automation and run it once to check it works." })),
+    h("div", { class: "sub", text: "If a night's run ever fails, iPhone may have been locked. Move the time to when you're usually still on your phone, like 22:00. Saving your weigh-in also syncs." }),
     h("a", { class: "btn k", href: "shortcuts://", style: "text-decoration:none" }, icon("arrow-square-out"), "Open Shortcuts")));
 }
 function targetsSheet() {
@@ -646,7 +879,7 @@ function showWelcome() {
   const sync = () => { const i = at(); [...dots.children].forEach((d, j) => d.classList.toggle("on", j === i)); next.textContent = i === SLIDES.length - 1 ? "Show me around" : "Next"; };
   slides.addEventListener("scroll", () => requestAnimationFrame(sync));
   next.addEventListener("click", () => { const i = at(); if (i < SLIDES.length - 1) slides.scrollTo({ left: (i + 1) * slides.clientWidth, behavior: "smooth" }); else { w.hidden = true; startTour(); } });
-  w.append(slides, dots, h("div", { class: "bar" }, h("button", { class: "btn ghost", text: "Skip", onclick: () => { w.hidden = true; store.set("chop_tour_done", 1); } }), next));
+  w.append(slides, dots, h("div", { class: "bar" }, h("button", { class: "btn ghost", text: "Skip", onclick: () => { w.hidden = true; store.set("chop_tour_done", 1); setTimeout(() => healthPrompt(), 300); } }), next));
 }
 const TOUR = [
   { tab: "today", el: () => (!$("weighcard").hidden ? $("weighcard") : $("hero")), t: "Start here every morning", p: "Log your weight before you eat. It closes yesterday, opens today, and shows you how yesterday went." },
@@ -660,7 +893,7 @@ const TOUR = [
 ];
 let tourI = 0;
 function startTour() { tourI = 0; $("tour").hidden = false; showStep(); }
-function endTour() { $("tour").hidden = true; clear($("tour")); store.set("chop_tour_done", 1); go("today"); }
+function endTour() { $("tour").hidden = true; clear($("tour")); store.set("chop_tour_done", 1); go("today"); setTimeout(() => healthPrompt(), 500); }
 function showStep() {
   const st = TOUR[tourI], box = $("tour"); if (!st) return endTour();
   if (S.tab !== st.tab) go(st.tab);
@@ -854,7 +1087,7 @@ async function start(sess) {
   try { await reload(); } catch (e) { toast("Couldn't load your log: " + e.message); }
   hideLoader();
   await finishOpenRouter();
-  if (!store.get("chop_tour_done", 0)) showWelcome();
+  if (!store.get("chop_tour_done", 0)) showWelcome(); else healthPrompt();
 }
 setTimeout(hideLoader, 9000);
 if (!initClient()) showAuth();

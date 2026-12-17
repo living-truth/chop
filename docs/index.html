@@ -235,6 +235,8 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
 
   <div class="card pv" id="pv" hidden></div>
 
+  <div class="card hcard" id="healthcard" hidden></div>
+
   <div class="card" id="movecard">
     <div class="move">
       <div class="ic"><i class="ph-duotone ph-sneaker-move"></i></div>
@@ -328,6 +330,7 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
   <div class="group" id="g-ai"></div>
   <div class="group" id="g-connect"></div>
   <div class="group" id="g-health"></div>
+  <div class="group" id="g-data"></div>
   <div class="group" id="g-look"></div>
   <div class="group"><div class="cell"><div class="ic" style="background:var(--fT);color:var(--f2)"><i class="ph-duotone ph-sign-out"></i></div><div class="grow"><b>Sign out</b><div class="t2" id="who"></div></div><button class="btn ghost sm" id="signout">Sign out</button></div></div>
 </section>
@@ -391,6 +394,10 @@ nav.tabbar button[aria-current="page"]{background:var(--kT);color:var(--k2)}
 .opt b{font-size:15.5px}
 .opt .t2{font-size:13px;color:var(--mut);margin-top:2px;line-height:1.35}
 .badge{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--kT);color:var(--k2);margin-left:6px;vertical-align:2px}
+.hcard{display:grid;grid-template-columns:44px 1fr auto;gap:12px;align-items:center}
+.hcard .ic{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:22px;background:var(--fT);color:var(--f2)}
+.hcard b{display:block;font-size:15px}.hcard .sub{font-size:13px}
+.hcard .acts{grid-column:1/-1;display:grid;grid-template-columns:1fr auto;gap:8px}
 ol.steps{margin:0;padding:0;list-style:none;counter-reset:s;display:grid;gap:10px}
 ol.steps li{counter-increment:s;display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start;font-size:14.5px;line-height:1.45}
 ol.steps li::before{content:counter(s);width:28px;height:28px;border-radius:50%;background:var(--card2);display:grid;place-items:center;font-weight:700;font-size:13px}
@@ -408,7 +415,7 @@ ol.steps li::before{content:counter(s);width:28px;height:28px;border-radius:50%;
 
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
-<script src="config.js?v=1797495870"></script>
-<script src="app.js?v=1797495870"></script>
+<script src="config.js?v=1797497304"></script>
+<script src="app.js?v=1797497304"></script>
 </body>
 </html>

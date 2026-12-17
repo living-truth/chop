@@ -21,6 +21,7 @@ A food, weight and movement tracker that anyone can sign up to. Each person's lo
 | `supabase/seed_owner.sql` | Your own 25 days and 31 foods, copied into your account |
 | `supabase/functions/food-log/index.ts` | The server: calculator, accounts, keys, AI failover, maintenance estimate, AI connector (MCP) |
 | `docs/` | The app: `index.html`, `app.js`, `config.js` |
+| `supabase/functions/chop-export/` | Returns everything a signed-in person logged, for the Excel and PDF export (You → Export your log) |
 | `SHORTCUTS.md` | The Chop Health iPhone Shortcut (steps in; weight and food out to Apple Health) |
 | `android/BUILD-BRIEF.md` | Brief for the Android helper app (Health Connect), to build with Claude Code |
 | `gpt/` | Schema and instructions for a ChatGPT custom GPT, plus instructions you can paste into any AI |
