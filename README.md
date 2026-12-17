@@ -22,6 +22,7 @@ A food, weight and movement tracker that anyone can sign up to. Each person's lo
 | `supabase/functions/food-log/index.ts` | The server: calculator, accounts, keys, AI failover, maintenance estimate, AI connector (MCP) |
 | `docs/` | The app: `index.html`, `app.js`, `config.js` |
 | `supabase/functions/chop-export/` | Returns everything a signed-in person logged, for the Excel and PDF export (You → Export your log) |
+| `ESTIMATION.md` | How every AI estimates calories and macros for a food that isn't saved (sources, raw vs cooked, bones, mixed dishes, checks) |
 | `SHORTCUTS.md` | The Chop Health iPhone Shortcut (steps in; weight and food out to Apple Health) |
 | `android/BUILD-BRIEF.md` | Brief for the Android helper app (Health Connect), to build with Claude Code |
 | `gpt/` | Schema and instructions for a ChatGPT custom GPT, plus instructions you can paste into any AI |
@@ -54,7 +55,15 @@ A food, weight and movement tracker that anyone can sign up to. Each person's lo
 2. In `seed_owner.sql`, replace `OWNER_EMAIL` with that email, then run it in the SQL Editor. Your days, foods, targets and profile appear.
    - Ask Claude for a fresh `seed_owner.sql` first, so anything logged since today is included.
 
-### 5. Link your AIs (in the app: You → AI agents)
+### 5. Chop's free AI (so anyone can use it without their own AI)
+
+Make a free Gemini API key in Google AI Studio, then add it in Supabase under Edge Functions → Secrets as `DEFAULT_GEMINI_KEY`. Everyone without their own AI then gets Chop's free AI. Optional settings:
+- `SHARED_AI_DAILY`: messages per person per day (default 40).
+- `DEFAULT_GEMINI_MODELS`: comma-separated models, tried in order (default `gemini-3.8-flash,gemini-3.5-flash-lite`).
+
+Free-tier limits apply per Google project, and Google may use free-tier messages to improve its products. The app says so in You → AI agents.
+
+### 5b. Link your AIs (in the app: You → AI agents)
 
 Add as many as you like, then set the order with **Move up**. Chop tries the first one; if it errors or runs out, it tries the next, and the next. A preview shows which AI read your food.
 

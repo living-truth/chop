@@ -186,7 +186,7 @@ async function send() {
 function lineFrom(it) {
   let food = it.foodId ? foodById(String(it.foodId)) : null, isNew = false;
   if (!food && it.newFood && typeof it.newFood === "object") { const n = it.newFood; isNew = true;
-    food = { id: null, name: String(n.name || "New food"), aliases: Array.isArray(n.aliases) ? n.aliases.map(String) : [], basis: n.basis === "unit" ? "unit" : "g", per: num(n.per) || (n.basis === "unit" ? 1 : 100), unit: n.unit || null, unit_grams: num(n.unit_grams), k: num(n.k) || 0, p: num(n.p) || 0, c: num(n.c) || 0, f: num(n.f) || 0, bone_in: !!n.bone_in, source: String(n.source || "estimate"), confidence: "est" }; }
+    food = { id: null, name: String(n.name || "New food"), aliases: Array.isArray(n.aliases) ? n.aliases.map(String) : [], basis: n.basis === "unit" ? "unit" : "g", per: num(n.per) || (n.basis === "unit" ? 1 : 100), unit: n.unit || null, unit_grams: num(n.unit_grams), k: num(n.k) || 0, p: num(n.p) || 0, c: num(n.c) || 0, f: num(n.f) || 0, bone_in: !!n.bone_in, source: String(n.source || "estimate"), conf: ["label", "db", "est"].includes(n.conf) ? n.conf : "est", confidence: "est" }; }
   if (!food) return null;
   return { food, isNew, saveNew: true, grams: num(it.grams), qty: num(it.qty), bone: it.bone ?? "default" };
 }
@@ -260,7 +260,7 @@ async function commit() {
     else {
       const items = [];
       for (const l of p.lines) {
-        if (l.isNew && l.saveNew) { const f = l.food; const r = await tool("save_food", { name: f.name, aliases: f.aliases, basis: f.basis, per: f.per, unit: f.unit, unit_grams: f.unit_grams, k: f.k, p: f.p, c: f.c, f: f.f, bone_in: f.bone_in, source: f.source, conf: "est" }); items.push({ foodId: r.created, grams: l.grams, qty: l.qty, bone: l.bone }); }
+        if (l.isNew && l.saveNew) { const f = l.food; const r = await tool("save_food", { name: f.name, aliases: f.aliases, basis: f.basis, per: f.per, unit: f.unit, unit_grams: f.unit_grams, k: f.k, p: f.p, c: f.c, f: f.f, bone_in: f.bone_in, source: f.source, conf: f.conf || "est" }); items.push({ foodId: r.created, grams: l.grams, qty: l.qty, bone: l.bone }); }
         else if (l.isNew) { const c = calc(l.food, l); await tool("add_custom_entry", { name: l.food.name + " " + c.amount, k: c.k, p: c.p, c: c.c, f: c.f, source: l.food.source }); }
         else items.push({ foodId: l.food.id, grams: l.grams, qty: l.qty, bone: l.bone });
       }
@@ -430,7 +430,7 @@ function renderDays() {
 }
 
 /* ---------- YOU ---------- */
-const MODELS = { gemini: "gemini-2.5-flash", openai: "gpt-4.1-mini", anthropic: "claude-haiku-4-5", openrouter: "openrouter/auto" };
+const MODELS = { gemini: "gemini-3.8-flash", openai: "gpt-4.1-mini", anthropic: "claude-haiku-5-5", openrouter: "openrouter/auto" };
 const PNAME = { gemini: "Google Gemini", openai: "OpenAI (ChatGPT)", anthropic: "Anthropic (Claude)", openrouter: "OpenRouter" };
 const cell = (ic, color, title, sub, right, onclick) => h(onclick ? "button" : "div", { class: "cell", style: onclick ? "width:100%;border-left:0;border-right:0;border-bottom:0;background:none;text-align:left;cursor:pointer;color:inherit" : null, onclick }, h("div", { class: "ic", style: `background:var(--${color}T);color:var(--${color}2)` }, icon(ic)), h("div", { class: "grow" }, h("b", { text: title }), sub ? h("div", { class: "t2", text: sub }) : null), right || null);
 function renderYou() {
@@ -448,7 +448,9 @@ function renderYou() {
   g = $("g-ai"); clear(g);
   g.append(h("h3", { text: "AI agents (tried in this order)" }));
   const prov = me.providers || [];
-  if (!prov.length) g.append(h("div", { class: "cell" }, h("div", { class: "grow sub", text: me.server_default_ai ? "Using the app's shared AI for now. Link your own so you're never stuck." : "Link at least one AI to read what you type and your label photos." })));
+  const sh = me.shared_ai;
+  if (sh) g.append(cell("gift", "k", prov.length ? "Chop's free AI (backup)" : "Chop's free AI is on", (prov.length ? "Takes over if your AIs fail. " : "No setup. ") + Math.max(0, sh.daily - sh.used) + " of " + sh.daily + " left today. Uses Gemini's free tier, so Google may use these messages to improve its products."));
+  else if (!prov.length) g.append(h("div", { class: "cell" }, h("div", { class: "grow sub", text: "Link at least one AI to read what you type and your label photos." })));
   prov.forEach((x, i) => {
     const en = h("input", { type: "checkbox", "aria-label": "Use " + PNAME[x.provider] }); en.checked = x.enabled; en.addEventListener("change", () => act(() => api("/api/providers", { id: x.id, enabled: en.checked })));
     const sb_ = (ic, label, fn, dis) => h("button", { class: "btn ghost sm", style: "min-height:34px;padding:0 12px", disabled: dis, onclick: fn }, icon(ic), label);
@@ -868,7 +870,7 @@ const SLIDES = [
   ["chat-circle-text", "k", "Log food like you'd text a friend", "Type “284g cassava, 2 chicken patties”. Your AI reads it; Chop does every calculation from your saved labels."],
   ["scales", "p", "Your day starts with a weigh-in", "Each morning, log your weight. It closes yesterday and starts today, so your days and your trend stay clean."],
   ["sneaker-move", "c", "Steps and workouts count", "Apple Health sends your steps. Log anything your phone can't see, like swimming. Chop learns your real maintenance over time."],
-  ["sparkle", "f", "Bring your own AI", "Sign in with OpenRouter, add a free Gemini key, or keep chatting in ChatGPT or Claude. They all share one log."],
+  ["sparkle", "f", "Works with any AI", "Chop's free AI reads your messages from day one. Link your own any time, or keep chatting in ChatGPT or Claude. They all share one log."],
 ];
 function showWelcome() {
   const w = $("welcome"); clear(w); w.hidden = false;
@@ -889,7 +891,7 @@ const TOUR = [
   { tab: "today", el: () => $("foodcard"), t: "Fix anything", p: "Tap any item to change the amount or remove it. The totals update straight away." },
   { tab: "foods", el: () => $("foodlib"), t: "Your foods and rates", p: "Every food you log is saved with its label rate. Send a new label photo and the rate updates from today; past days stay as they were." },
   { tab: "trends", el: () => $("weightcard"), t: "Trends, not single days", p: "The line is your 7-day average. Your maintenance estimate sits below it, hidden until you choose to see it." },
-  { tab: "you", el: () => $("g-ai"), t: "Link your AI", p: "Pick who reads your messages: sign in with OpenRouter, add a free Gemini key, or chat from ChatGPT or Claude." },
+  { tab: "you", el: () => $("g-ai"), t: "Your AI (optional)", p: "Chop's free AI reads your messages from day one. For no daily limit, sign in with OpenRouter, add your own Gemini key, or chat from ChatGPT or Claude." },
 ];
 let tourI = 0;
 function startTour() { tourI = 0; $("tour").hidden = false; showStep(); }
@@ -909,7 +911,7 @@ function showStep() {
         h("div", { class: "sub", text: `${tourI + 1} of ${TOUR.length}` }), h("h3", { text: st.t }), h("p", { text: st.p }),
         h("div", { class: "row between" }, h("button", { class: "btn ghost sm", text: "Skip", onclick: endTour }),
           h("div", { class: "row", style: "gap:8px" }, tourI ? h("button", { class: "btn ghost sm", text: "Back", onclick: () => { tourI--; showStep(); } }) : "",
-            last ? h("button", { class: "btn k sm", text: "Link an AI", onclick: () => { endTour(); go("you"); linkAI(); } }) : h("button", { class: "btn k sm", text: "Next", onclick: () => { tourI++; showStep(); } }))));
+            last ? (S.me?.shared_ai ? h("button", { class: "btn k sm", text: "Done", onclick: endTour }) : h("button", { class: "btn k sm", text: "Link an AI", onclick: () => { endTour(); go("you"); linkAI(); } })) : h("button", { class: "btn k sm", text: "Next", onclick: () => { tourI++; showStep(); } }))));
       box.append(hole, tip);
       const below = r.bottom + pad + 16, th = tip.offsetHeight;
       tip.style.top = (below + th < vh - 20 ? below : Math.max(16, r.top - pad - 16 - th)) + "px";
@@ -952,7 +954,7 @@ const OR_PROMPT = `I'm setting up an app called Chop. It lets me sign in with Op
 function linkAI() {
   const opt = (ic, c, title, sub, badge, fn) => h("button", { class: "opt", onclick: fn }, h("div", { class: "ic", style: `background:var(--${c}T);color:var(--${c}2)` }, icon(ic)), h("div", null, h("b", null, title, badge ? h("span", { class: "badge", text: badge }) : ""), h("div", { class: "t2", text: sub })), h("i", { class: "ph ph-caret-right muted" }));
   openSheet("Link an AI", h("div", { style: "display:grid;gap:10px" },
-    h("div", { class: "sub", style: "margin-bottom:4px", text: "Your AI reads what you type and your label photos. Chop does all the maths, so switching AI never changes your numbers." }),
+    h("div", { class: "sub", style: "margin-bottom:4px", text: (S.me?.shared_ai ? "Optional: Chop's free AI already reads your messages, with a daily limit. Linking your own removes the limit. " : "Your AI reads what you type and your label photos. ") + "Chop does all the maths, so switching AI never changes your numbers." }),
     opt("sign-in", "k", "Sign in with OpenRouter", "One login, then pick GPT, Gemini, Claude or a free model. No keys to copy.", "Easiest", openRouterSheet),
     opt("key", "p", "Use my own key", "Step-by-step for a free Gemini key, or OpenAI or Anthropic.", null, ownKeySheet),
     opt("chats-circle", "c", "Keep chatting in ChatGPT or Claude", "Log from the AI app you already pay for. Chop shows up inside it.", null, inChatSheet)));

@@ -6,12 +6,9 @@
 //   /api/me, /api/tokens, /api/providers   account settings (account login only)
 // The AI never does arithmetic: it names foods and amounts; this file calculates.
 
-import { createClient } from "npm:@supabase/supabase-js@2.49.4";
+import { callOne } from "./providers.ts";
+import { sb, DEFAULT_GEMINI_KEY, DEFAULT_GEMINI_MODELS, SHARED_AI_DAILY, enc, hex, sha256, b64, unb64, seal, unseal } from "./env.ts";
 
-const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-const PROVIDER_SECRET = Deno.env.get("PROVIDER_SECRET") ?? "";
-const DEFAULT_GEMINI_KEY = Deno.env.get("DEFAULT_GEMINI_KEY") ?? ""; // optional shared fallback, paid by the app owner
-const DEFAULT_GEMINI_MODEL = Deno.env.get("DEFAULT_GEMINI_MODEL") ?? "gemini-2.5-flash";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -45,17 +42,6 @@ function toMinutes(v: unknown): number | null {
 const num = (v: unknown): number | null => { const n = typeof v === "number" ? v : parseFloat(String(v ?? "").replace(",", ".")); return Number.isFinite(n) ? n : null; };
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "food";
 const dayIn = (tz: string, d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: tz || "Africa/Accra", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
-const enc = new TextEncoder();
-const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
-const sha256 = async (s: string) => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
-const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
-const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-async function aesKey() {
-  if (!PROVIDER_SECRET) throw new Error("PROVIDER_SECRET is not set on the server.");
-  return crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", enc.encode(PROVIDER_SECRET)), "AES-GCM", false, ["encrypt", "decrypt"]);
-}
-async function seal(plain: string) { const iv = crypto.getRandomValues(new Uint8Array(12)); const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await aesKey(), enc.encode(plain))); const out = new Uint8Array(iv.length + ct.length); out.set(iv); out.set(ct, iv.length); return b64(out); }
-async function unseal(s: string) { const u = unb64(s); return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: u.slice(0, 12) }, await aesKey(), u.slice(12))); }
 function must<T>(r: { data: T; error: { message: string } | null }): T { if (r.error) throw new Error(r.error.message); return r.data; }
 
 // ---------- types ----------
@@ -506,35 +492,10 @@ const TOOLS: Record<string, Tool> = {
 
 // ---------- AI chain: try each linked AI in order, fall over on any failure ----------
 interface Provider { id: number; provider: string; model: string; key_enc: string; position: number; enabled: boolean }
-function looseJson(text: string) {
-  const t = text.replace(/```(?:json)?/g, "").trim();
-  try { return JSON.parse(t); } catch { const a = t.indexOf("{"), b = t.lastIndexOf("}"); if (a >= 0 && b > a) return JSON.parse(t.slice(a, b + 1)); throw new Error("No JSON in reply"); }
-}
-async function callOne(provider: string, model: string, key: string, prompt: string, image?: { data: string; mime: string }) {
-  const signal = AbortSignal.timeout(45000);
-  if (provider === "gemini") {
-    const parts: unknown[] = [{ text: prompt }]; if (image) parts.push({ inline_data: { mime_type: image.mime, data: image.data } });
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { method: "POST", signal, headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json", temperature: 0.1 } }) });
-    if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 160)}`);
-    const j = await r.json(); return looseJson(j?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "");
-  }
-  if (provider === "openai" || provider === "openrouter") {
-    const url = provider === "openai" ? "https://api.openai.com/v1/chat/completions" : "https://openrouter.ai/api/v1/chat/completions";
-    const content: unknown[] = [{ type: "text", text: prompt }]; if (image) content.push({ type: "image_url", image_url: { url: `data:${image.mime};base64,${image.data}` } });
-    const body: Record<string, unknown> = { model, messages: [{ role: "user", content }] };
-    if (provider === "openai") body.response_format = { type: "json_object" };
-    const r = await fetch(url, { method: "POST", signal, headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
-    if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 160)}`);
-    const j = await r.json(); return looseJson(j?.choices?.[0]?.message?.content ?? "");
-  }
-  if (provider === "anthropic") {
-    const content: unknown[] = []; if (image) content.push({ type: "image", source: { type: "base64", media_type: image.mime, data: image.data } });
-    content.push({ type: "text", text: prompt + "\n\nReply with the JSON object only." });
-    const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal, headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model, max_tokens: 2048, messages: [{ role: "user", content }] }) });
-    if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 160)}`);
-    const j = await r.json(); return looseJson((j?.content ?? []).map((c: { text?: string }) => c.text ?? "").join(""));
-  }
-  throw new Error("Unknown provider");
+async function sharedUse(x: Ctx) {
+  const day = dayIn(x.tz);
+  const r = await sb.from("ai_usage").select("n").eq("user_id", x.uid).eq("day", day).maybeSingle();
+  return { day, used: Number((r.data as { n?: number } | null)?.n ?? 0) };
 }
 async function aiChain(x: Ctx, prompt: string, image?: { data: string; mime: string }) {
   const list = (must(await sb.from("ai_providers").select("*").eq("user_id", x.uid).eq("enabled", true).order("position")) ?? []) as Provider[];
@@ -550,11 +511,23 @@ async function aiChain(x: Ctx, prompt: string, image?: { data: string; mime: str
       await sb.from("ai_providers").update({ last_error: msg }).eq("id", p.id);
     }
   }
+  let capped = false;
   if (DEFAULT_GEMINI_KEY) {
-    try { return { result: await callOne("gemini", DEFAULT_GEMINI_MODEL, DEFAULT_GEMINI_KEY, prompt, image), used: { provider: "app default", model: DEFAULT_GEMINI_MODEL }, tried }; }
-    catch (e) { tried.push({ provider: "app default", model: DEFAULT_GEMINI_MODEL, error: String((e as Error).message).slice(0, 200) }); }
+    const use = await sharedUse(x);
+    if (use.used >= SHARED_AI_DAILY) capped = true;
+    else {
+      await sb.from("ai_usage").upsert({ user_id: x.uid, day: use.day, n: use.used + 1 }, { onConflict: "user_id,day" });
+      for (const model of DEFAULT_GEMINI_MODELS) {
+        try { return { result: await callOne("gemini", model, DEFAULT_GEMINI_KEY, prompt, image), used: { provider: "Chop free AI", model }, tried }; }
+        catch (e) { tried.push({ provider: "Chop free AI", model, error: String((e as Error).message).slice(0, 200) }); }
+      }
+    }
   }
-  throw Object.assign(new Error(list.length ? "Every linked AI failed. Check their keys or limits in Settings, AI agents." : "No AI linked yet. Add one in Settings, AI agents."), { tried });
+  const msg = capped ? `You've used today's ${SHARED_AI_DAILY} free AI messages. Link your own AI in You, AI agents (OpenRouter has free models), or keep logging from Claude or ChatGPT.`
+    : list.length ? "Every linked AI failed. Check their keys or limits in You, AI agents."
+    : DEFAULT_GEMINI_KEY ? "Chop's free AI is busy right now. Try again in a minute, or link your own in You, AI agents."
+    : "No AI linked yet. Add one in You, AI agents.";
+  throw Object.assign(new Error(msg), { tried });
 }
 async function parsePrompt(x: Ctx, text: string) {
   const [fs, d] = await Promise.all([getFoods(x), openDay(x)]);
@@ -577,7 +550,16 @@ Rules:
 - Grams go in "grams"; counts go in "qty". "50g protein powder" means 50 g of dry powder.
 - Bone-in foods: stated bone weight in "bone" (grams); "boneless"/"meat only" means "bone":"none"; else "bone":"default".
 - Airfry drip grams go in "drip_g" (midpoint of a range).
-- A food not in the library: foodId null and "newFood": {"name":s,"aliases":[s],"basis":"g"|"unit","per":100,"unit":null,"unit_grams":null,"k":n,"p":n,"c":n,"f":n,"bone_in":false,"source":"label, or USDA / FAO West African Food Composition Table"}.
+- Raw vs cooked: if the message says raw or cooked and the library food is the other state, it is NOT a match. Use a newFood in the right state, or ask.
+- A food not in the library: foodId null and "newFood": {"name":s,"aliases":[s],"basis":"g"|"unit","per":100,"unit":null,"unit_grams":null,"k":n,"p":n,"c":n,"f":n,"bone_in":false,"conf":"label"|"db"|"est","source":s}. Rates are per 100 g (or per unit) of the food in the state it was weighed. Estimate them with ESTIMATING below.
+
+ESTIMATING A NEW FOOD (follow in order):
+1. Source, first that fits: the label in the message; USDA FoodData Central (Foundation/SR Legacy); for Ghanaian and West African foods the FAO/INFOODS West African Food Composition Table 2019; the brand's or restaurant's published nutrition; else a component build (step 4). If none fits, set "ask".
+2. Match the state to the weight: raw weight uses a raw rate; cooked weight uses the cooked rate for that method (boiled, fried, grilled, stewed). Fried foods use a fried entry (it includes absorbed oil).
+3. Bone-in meat: set bone_in true and give the rate for meat plus skin; the server removes the bone share.
+4. Mixed dishes (stew, jollof, waakye, loaded fries, sandwich): split into components with weight shares, combine their rates into one per-100 g rate, and write the shares in "source" (e.g. "est.: fries 50% USDA, chicken 30%, cheese 8%, mayo/ketchup 12%").
+5. Check: 4*p + 4*c + 9*f should be within about 10% of k; kcal per 100 g must be plausible for the food type (vegetables 20-60, cooked starches 100-180, lean meat/fish 110-200, fried foods 250-550, sweets 350-550, nuts/peanut butter 550-650, oil 884).
+6. "conf": "label" for a label, "db" for a table entry, "est" for a component build or stand-in. "source" names the table or label, plus any assumption.
 - New label values for a library food: intent "rate", "rates":[{"id":id,"basis":"g","per":100,"k":n,"p":n,"c":n,"f":n}].
 - A workout ("swam 40 minutes", "football for an hour"): intent "activity", "activities":[{"type":s,"minutes":n,"intensity":"light"|"moderate"|"vigorous"}].
 - intent: "plan" (can I fit / how much can I have / I'll have), "log", "edit", "rate", "activity", "question" (short neutral answer in "reply").
@@ -610,6 +592,7 @@ const MCP_INSTRUCTIONS = [
   "9. Give maintenance (get_maintenance) only when asked or at day close.",
   "10. Be neutral about food: no warnings, guilt or praise.",
   "11. If an amount is ambiguous (raw or cooked, grams), ask one short question before logging.",
+  "12. Estimating a food that isn't saved: (a) source order: the label, the user's earlier logs, USDA FoodData Central, FAO/INFOODS West African table 2019 for Ghanaian foods, the brand's published nutrition, else a component build; never invent a rate. (b) Match raw or cooked to how it was weighed; a raw-weighed food needs a raw rate. (c) Mixed dishes: split into components with weight shares and write the shares in the source. (d) Check 4P + 4C + 9F is within about 10% of kcal and that kcal per 100 g is plausible for the food type. (e) Save it with save_food (conf label, db or est) before log_food, so the next log uses the same rate. Mark estimates as est. in the reply.",
 ].join("\n");
 async function handleRpc(x: Ctx, msg: { id?: unknown; method: string; params?: Record<string, unknown> }) {
   const reply = (result: unknown) => ({ jsonrpc: "2.0", id: msg.id, result });
@@ -638,7 +621,8 @@ async function accountRoute(x: Ctx, path: string, req: Request) {
       sb.from("api_tokens").select("id,name,prefix,created_at,last_used_at").eq("user_id", x.uid).order("id").then(must),
       sb.from("ai_providers").select("id,provider,model,key_hint,position,enabled,last_error,last_ok_at").eq("user_id", x.uid).order("position").then(must),
     ]);
-    return json({ profile: x.profile, tokens, providers, server_default_ai: !!DEFAULT_GEMINI_KEY });
+    const use = DEFAULT_GEMINI_KEY ? await sharedUse(x) : null;
+    return json({ profile: x.profile, tokens, providers, server_default_ai: !!DEFAULT_GEMINI_KEY, shared_ai: use ? { used: use.used, daily: SHARED_AI_DAILY, models: DEFAULT_GEMINI_MODELS } : null });
   }
   if (path === "/api/tokens" && req.method === "POST") {
     const token = "fl_" + hex(crypto.getRandomValues(new Uint8Array(20)).buffer);
@@ -667,7 +651,7 @@ async function accountRoute(x: Ctx, path: string, req: Request) {
     const r = await fetch("https://openrouter.ai/api/v1/auth/keys", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: String(body.code), code_verifier: String(body.code_verifier), code_challenge_method: "S256" }) });
     if (!r.ok) { const t = (await r.text()).slice(0, 200); return json({ error: r.status === 403 ? "OpenRouter said the sign-in code expired or didn't match. Please try again." : `OpenRouter error ${r.status}: ${t}` }, 400); }
     const key = String((await r.json())?.key ?? ""); if (!key) return json({ error: "OpenRouter didn't return a key." }, 400);
-    const model = "google/gemini-2.5-flash";
+    const model = "google/gemini-3.8-flash";
     const list = (must(await sb.from("ai_providers").select("id,position").eq("user_id", x.uid).order("position")) ?? []) as { id: number; position: number }[];
     for (const [i, p] of list.entries()) await sb.from("ai_providers").update({ position: i + 1 }).eq("id", p.id);
     must(await sb.from("ai_providers").insert({ user_id: x.uid, provider: "openrouter", model, key_enc: await seal(key), key_hint: "…" + key.slice(-4), position: 0, enabled: true }));
