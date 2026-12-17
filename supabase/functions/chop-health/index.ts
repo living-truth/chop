@@ -56,8 +56,18 @@ Deno.serve(async (req) => {
     .map((d) => ({ date: isoDay(d.date), steps: parseFloat(String(d.steps ?? "").replace(/[^0-9.]/g, "")) }))
     .filter((r) => r.date && Number.isFinite(r.steps))
     .map((r) => ({ user_id: uid, date: r.date, steps: Math.round(r.steps), source: "apple-health", updated_at: now }));
+  // Which recent days' step counts actually change (to refresh closed days below).
+  const since = new Date(Date.now() - 8 * 86400000).toISOString().slice(0, 10);
+  const recent = rows.filter((r) => String(r.date) >= since) as { date: string; steps: number }[];
+  const { data: before } = recent.length ? await sb.from("health_days").select("date,steps").eq("user_id", uid).in("date", recent.map((r) => r.date)) : { data: [] };
+  const old = new Map(((before ?? []) as { date: string; steps: number | null }[]).map((b) => [String(b.date).slice(0, 10), b.steps]));
+  const changed = recent.filter((r) => old.get(r.date) !== r.steps).map((r) => r.date);
   let days_synced = 0;
   if (rows.length) { const r = await sb.from("health_days").upsert(rows, { onConflict: "user_id,date" }); if (!r.error) days_synced = rows.length; }
+  // A day closed by the weigh-in before its evening steps arrived gets its maintenance comparison redone.
+  if (changed.length) {
+    await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/food-log/api/refresh-days`, { method: "POST", signal: AbortSignal.timeout(8000), headers: { "content-type": "application/json", "x-api-key": key }, body: JSON.stringify({ dates: changed }) }).catch(() => null);
+  }
 
   // 2) what Apple Health is still missing
   const { data: pend } = await sb.from("days").select("date,weight_start,closed,k,p,c,f,health_weight_at,health_food_at")

@@ -683,6 +683,19 @@ Deno.serve(async (req) => {
       if (Array.isArray(body)) { const out = (await Promise.all(body.map((m) => handleRpc(x, m)))).filter(Boolean); return out.length ? json(out) : new Response(null, { status: 202, headers: CORS }); }
       const out = await handleRpc(x, body); return out ? json(out) : new Response(null, { status: 202, headers: CORS });
     }
+    if (path === "/api/refresh-days" && req.method === "POST") {
+      // Steps that arrive after the weigh-in closed a day (no nightly sync): recompute that day's maintenance comparison.
+      const body = (await req.json().catch(() => ({}))) as { dates?: unknown };
+      const today = dayIn(x.tz), since = new Date(Date.parse(today) - 7 * 86400000).toISOString().slice(0, 10);
+      const want = [...new Set((Array.isArray(body.dates) ? body.dates : []).map(String).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= since && d < today))].slice(0, 8);
+      const days = (want.length ? must(await sb.from("days").select("*").eq("user_id", x.uid).eq("closed", true).in("date", want)) : []) as Day[];
+      const updated: { date: string; est_out: number }[] = [];
+      for (const d of days) {
+        const v = (await energyModel(x, d.date)).estimate_for_date.kcal;
+        if (v !== Number(d.est_out)) { d.est_out = v; await saveDay(d); updated.push({ date: d.date, est_out: v }); }
+      }
+      return json({ ok: true, updated });
+    }
     if (path.startsWith("/api/tool/")) {
       const tool = TOOLS[path.slice(10)]; if (!tool) return json({ error: "unknown tool" }, 404);
       const args = req.method === "POST" ? await req.json().catch(() => ({})) : Object.fromEntries(url.searchParams);
