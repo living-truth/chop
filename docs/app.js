@@ -181,6 +181,7 @@ function renderRecap() {
       h("div", null, h("b", { class: "num", text: diff == null ? "–" : (diff > 0 ? "+" : "") + fmt(diff) }), h("span", { text: diff == null ? "no estimate yet" : diff >= 0 ? "above est. maintenance" : "below est. maintenance" })),
       h("div", null, h("b", { class: "num", text: wch == null ? "–" : (wch > 0 ? "+" : "") + wch.toFixed(2) }), h("span", { text: "kg overnight" }))),
     est != null ? h("div", { class: "sub", style: "margin-top:10px" }, "Estimated maintenance that day: ", h("b", { class: "num", text: "~" + fmt(est) }), " kcal. One day is noise; the trend is what counts.") : "");
+  box.append(h("button", { class: "btn ghost sm", style: "margin-top:10px", onclick: () => daySheet(last.date) }, icon("list-bullets"), "See the whole day"));
 }
 function shortAgo(n) { const d = new Date(); d.setDate(d.getDate() - n); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
 
@@ -441,25 +442,10 @@ function renderDays() {
     const t = totals(d), g = targetsOf(d), open = !!S.open[d.date];
     const mini = h("div", { class: "mini" }); [["k", t.k, g.k], ["p", t.p, g.p], ["c", t.c, g.c], ["f", t.f, g.f]].forEach(([k, a, b]) => mini.append(h("span", null, h("i", { style: `width:${Math.min(100, b ? a / b * 100 : 0)}%;background:var(--${k})` }))));
     const bal = d.est_out != null ? Math.round((t.k - d.est_out) / 10) * 10 : null;
-    const el = h("div", { class: "day" }, h("button", { "aria-expanded": open ? "true" : "false", onclick: () => { S.open[d.date] = !open; renderDays(); } },
+    const el = h("div", { class: "day" }, h("button", { "aria-label": "Open " + longD(d.date), onclick: () => daySheet(d.date) },
       h("div", { class: "dt" }, wk(d.date) + " " + shortD(d.date).split(" ").pop(), h("small", { text: !d.closed ? "open" : d.weight_start ? fmt(d.weight_start, 2) + " kg" : ((S.health || []).find((r) => r.date === d.date)?.steps != null ? fmt((S.health || []).find((r) => r.date === d.date).steps) + " steps" : "no weigh-in") })),
       h("div", null, h("div", { class: "num", style: "font-weight:650", text: fmt(t.k) + " kcal" }), mini),
       bal == null ? h("span") : h("span", { class: "chip num", style: bal >= 0 ? "background:var(--cT);color:var(--c2)" : "background:var(--pT);color:var(--p2)", title: "vs estimated maintenance", text: (bal > 0 ? "+" : "") + fmt(bal) })));
-    if (open) {
-      const hd = (S.health || []).find((r) => r.date === d.date) || {}, wo = (S.acts || []).filter((a) => a.date === d.date);
-      const facts = [
-        ["sneaker-move", hd.steps != null ? fmt(hd.steps) + " steps" : "No steps synced"],
-        ...wo.map((a) => ["barbell", String(a.type).replace(/_/g, " ") + " " + fmt(a.minutes) + " min" + (a.source === "manual" ? "" : " (Apple Health)")]),
-        ["scales", d.weight_start ? fmt(d.weight_start, 2) + " kg weigh-in" : hd.weight_kg != null ? fmt(hd.weight_kg, 2) + " kg (Apple Health)" : "No weigh-in"],
-        ...(hd.in_k ? [["devices", fmt(hd.in_k) + " kcal logged in other apps"]] : []),
-        ...(hd.cycle_flow && hd.cycle_flow !== "none" && !store.get("chop_cycle_off", 0) ? [["drop", "Period (" + hd.cycle_flow + ")"]] : []),
-      ];
-      el.append(h("div", { class: "detail" },
-        h("div", { class: "dfacts" }, ...facts.map(([ic, tx]) => h("span", { class: "chip" }, icon(ic), " " + tx))),
-        h("div", null, "Eaten ", h("b", { class: "num", text: fmt(t.k) + " / " + fmt(g.k) + " kcal" }), "  P ", h("b", { class: "num", text: fmt(t.p) + "/" + fmt(g.p) + "g" }), "  C ", h("b", { class: "num", text: fmt(t.c) + "/" + fmt(g.c) + "g" }), "  F ", h("b", { class: "num", text: fmt(t.f) + "/" + fmt(g.f) + "g" })),
-        bal != null ? h("div", null, "Estimated maintenance ", h("b", { class: "num", text: "~" + fmt(d.est_out) }), bal >= 0 ? " · " + fmt(bal) + " above" : " · " + fmt(-bal) + " below") : null,
-        (d.entries || []).length ? h("div", { class: "dlist" }, ...(d.entries || []).map((e) => h("div", { class: "drow" }, h("span", { text: String(e.name).split(" (")[0] }), h("span", { class: "num sub", text: `${fmt(e.k)} kcal · P ${fmt(e.p, 1)} · C ${fmt(e.c, 1)} · F ${fmt(e.f, 1)}` })))) : h("div", { class: "sub", text: "No food logged in Chop." })));
-    }
     box.append(el);
   });
   if (pages > 1) pg.append(h("button", { class: "btn ghost sm", text: "Newer", disabled: S.page <= 1, onclick: () => { S.page--; renderDays(); } }), h("span", { class: "sub num", text: S.page + " / " + pages }), h("button", { class: "btn ghost sm", text: "Older", disabled: S.page >= pages, onclick: () => { S.page++; renderDays(); } }));
@@ -583,6 +569,41 @@ async function connectAndroid() {
     // Android intent: opens the Chop Health app with the key; falls back to the download page if it isn't installed.
     location.href = "intent://connect?key=" + encodeURIComponent(r.token) + "#Intent;scheme=chophealth;package=" + (CFG.androidHelperPackage || "online.chop.health") + ";S.browser_fallback_url=" + encodeURIComponent(CFG.androidHelperUrl) + ";end";
   } catch (e) { toast(e.message); }
+}
+/* ---------- One past day, in full (Trends -> Previous days, or the recap on Today) ---------- */
+function daySheet(date) {
+  const list = S.days, i = list.findIndex((x) => x.date === date), d = list[i]; if (!d) return;
+  const t = totals(d), g = targetsOf(d), calm = !!P().calm_mode;
+  const hd = (S.health || []).find((r) => r.date === date) || {}, wo = (S.acts || []).filter((a) => a.date === date);
+  let prevW = null; for (let j = i - 1; j >= 0; j--) if (list[j].weight_start) { prevW = +list[j].weight_start; break; }
+  const bal = d.est_out != null ? Math.round((t.k - d.est_out) / 10) * 10 : null;
+  const go = (k) => { const x = list[i + k]; if (x) daySheet(x.date); };
+  const nav = h("div", { class: "row between", style: "margin:-4px 0 14px" },
+    h("button", { class: "btn ghost sm", disabled: i <= 0, onclick: () => go(-1) }, icon("caret-left", "bold"), "Earlier"),
+    h("span", { class: "chip", style: "background:var(--card2);color:var(--ink2)", text: d.closed ? "Closed" : "Still open" }),
+    h("button", { class: "btn ghost sm", disabled: i >= list.length - 1, onclick: () => go(1) }, "Later", icon("caret-right", "bold")));
+  const ring = h("div", { class: "rings dayrings" }, rings(t, g), h("div", { class: "center" }, icon("fork-knife")));
+  const bars = h("div", { class: "daybars" }, ...[["k", "Calories", t.k, g.k, ""], ["p", "Protein", t.p, g.p, " g"], ["c", "Carbs", t.c, g.c, " g"], ["f", "Fat", t.f, g.f, " g"]].map(([k, l, a, b, u]) =>
+    h("div", null, h("div", { class: "row between" }, h("span", { text: l }), calm ? null : h("b", { class: "num", text: fmt(a) + " / " + fmt(b) + u })), h("div", { class: "bar" }, h("i", { style: `width:${Math.min(100, b ? (a / b) * 100 : 0)}%;background:var(--${k})` })))));
+  const w = d.weight_start ? +d.weight_start : hd.weight_kg != null ? +hd.weight_kg : null;
+  const tile = (ic, big, small) => h("div", { class: "dtile" }, icon(ic), h("b", { class: "num", text: big }), h("span", { text: small }));
+  const tiles = h("div", { class: "dtiles" },
+    tile("sneaker-move", hd.steps != null ? fmt(hd.steps) : "–", hd.steps != null ? "steps" : "no steps synced"),
+    tile("scales", w != null ? fmt(w, 2) : "–", w == null ? "no weigh-in" : (d.weight_start ? "kg" : "kg, Apple Health") + (d.weight_start && prevW != null ? ` (${d.weight_start - prevW >= 0 ? "+" : ""}${fmt(d.weight_start - prevW, 2)})` : "")),
+    tile("scales", bal == null || calm ? "–" : (bal > 0 ? "+" : "") + fmt(bal), bal == null ? "maintenance at close" : calm ? "vs maintenance" : "vs ~" + fmt(d.est_out) + " maintenance"));
+  tiles.lastChild.firstChild.replaceWith(icon("flame"));
+  const extra = [
+    ...wo.map((a) => ["barbell", String(a.type).replace(/_/g, " ") + ", " + fmt(a.minutes) + " min" + (a.source === "manual" ? "" : " (Apple Health)")]),
+    ...(hd.in_k ? [["devices", fmt(hd.in_k) + " kcal logged in other apps" + (t.k > 500 ? " (not counted: this day is logged in Chop)" : " (counted toward your maintenance)")]] : []),
+    ...(hd.cycle_flow && hd.cycle_flow !== "none" && !store.get("chop_cycle_off", 0) ? [["drop", "Period, " + hd.cycle_flow]] : []),
+  ];
+  const food = (d.entries || []).length ? h("div", { class: "dfood" }, ...(d.entries || []).map((e) => h("div", { class: "drow" },
+      h("div", { class: "row between" }, h("span", { class: "nm", text: String(e.name).split(" (")[0] }), calm ? null : h("b", { class: "num", text: fmt(e.k) })),
+      calm ? null : h("div", { class: "sub num", text: `P ${fmt(e.p, 1)} · C ${fmt(e.c, 1)} · F ${fmt(e.f, 1)}` }))))
+    : h("div", { class: "empty" }, icon("bowl-food"), "No food logged in Chop this day.");
+  openSheet(longD(date), nav, h("div", { class: "dayhead" }, ring, bars), tiles,
+    ...(extra.length ? [h("div", { class: "dfacts" }, ...extra.map(([ic, tx]) => h("span", { class: "chip" }, icon(ic), " " + tx)))] : []),
+    h("h3", { style: "margin:16px 0 8px", text: "Food (" + (d.entries || []).length + ")" }), food);
 }
 /* ---------- Cycle (from Apple Health menstrual flow) ---------- */
 // Sources: Tucker et al., Nutr Rev 2025 (energy intake ~168 kcal/day higher in the luteal phase, pooled);
