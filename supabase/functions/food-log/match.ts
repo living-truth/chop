@@ -24,10 +24,14 @@ export function pastMeals(days: { date: string; entries: E[] }[], foods: F[], qu
   const out: { name: string; date: string; grams: number | null; qty: number | null; k: number; p: number; c: number; f: number; per100: { k: number; p: number; c: number; f: number } | null }[] = [];
   for (const d of [...days].sort((a, b) => b.date.localeCompare(a.date))) for (const e of d.entries ?? []) {
     if (!e?.name || (e.foodId && lib.has(e.foodId)) || !(Number(e.k) > 0)) continue;
-    const key = e.name.toLowerCase().replace(/\(.*?\)/g, "").replace(/\b\d+(\.\d+)?\s*(g|kg|ml)\b|\bx\s*\d+\b/g, "").replace(/\s+/g, " ").trim();
-    if (!key || seen.has(key)) continue;
+    const head = e.name.split("(")[0], base = head.toLowerCase().split(/[,:+~]|\d/)[0].replace(/\bx\s*$/, "").trim();
+    const key = head.toLowerCase().replace(/\b\d+(\.\d+)?\s*(g|kg|ml)\b|\bx\s*\d+\b/g, "").replace(/\s+/g, " ").trim();
+    if (!base || seen.has(key)) continue;
+    if (foods.some((f) => !extraWords(base, f).length)) continue; // the library already has this food: the library wins
     if (q.length && !q.some((w) => key.includes(w.replace(/(es|s)$/, "")))) continue;
-    seen.add(key); const g = Number(e.grams) > 0 ? Number(e.grams) : null; const r = (v?: number) => Math.round((Number(v) || 0) * 10) / 10;
+    // weight: the logged grams, else a single "123g" in the name (not for counts, "each" or combined items)
+    const gs = [...head.matchAll(/(\d+(?:\.\d+)?)\s*g\b/gi)], plain = gs.length === 1 && !/\bx\s*\d|each|\+|=/i.test(head) && /\dg\b/i.test(head.split(",")[0].replace(/\s+g\b/gi, "g"));
+    seen.add(key); const g = Number(e.grams) > 0 ? Number(e.grams) : plain ? Number(gs[0][1]) : null; const r = (v?: number) => Math.round((Number(v) || 0) * 10) / 10;
     out.push({ name: e.name, date: d.date, grams: g, qty: e.qty ?? null, k: r(e.k), p: r(e.p), c: r(e.c), f: r(e.f), per100: g ? { k: r(e.k! * 100 / g), p: r(e.p! * 100 / g), c: r(e.c! * 100 / g), f: r(e.f! * 100 / g) } : null });
     if (out.length >= limit) return out;
   }
