@@ -736,7 +736,7 @@ async function startOpenRouter() {
   location.href = "https://openrouter.ai/auth?" + new URLSearchParams({ callback_url: cb, code_challenge: challenge, code_challenge_method: "S256", state, key_label: "Chop" });
 }
 async function finishOpenRouter() {
-  const q = new URLSearchParams(location.search); if (!q.get("or")) return;
+  const q = new URLSearchParams(location.search); if (!q.get("or")) { if (location.search) try { history.replaceState(null, "", location.pathname + (location.hash || "#today")); } catch {} return; }
   history.replaceState(null, "", location.pathname + "#you"); S.tab = "you";
   const saved = store.get("chop_or", null); store.set("chop_or", null);
   const code = q.get("code");
