@@ -36,4 +36,6 @@ Read-only, and separate from Chop Health so it can't break the main sync. It sen
 - **Food other apps logged** (daily calories, protein, carbs, fat). Chop subtracts what it wrote itself, so nothing counts twice. It counts only for days with no food logged in Chop.
 - **Menstrual flow** (120 days). Today shows the cycle phase with evidence-based food notes; anyone can hide it.
 
-Add it to the same nightly automation as a second "Run Shortcut" action, after Chop Health. If a run stops at a type someone has no data for, it's the last step, so everything before it has already been sent.
+Shared link: https://www.icloud.com/shortcuts/609774f5500540fcbda21ec3352becc5 (also `healthExtrasUrl` in docs/config.js).
+
+Automations can't be shared, so the app runs it for everyone: every in-app sync (Sync now, the weigh-in, Connect) runs Chop Health and then Chop Health Extras through chained x-callback URLs, then returns to Chop. It's on once someone taps Add, or once Extras has sent data (`profiles.health_extras_at`), and there's a switch in You → Apple Health. A nightly automation is optional: add Chop Health Extras as a second Run Shortcut after Chop Health. If a run stops at a type someone has no data for, it's the last step, so everything before it has already been sent.

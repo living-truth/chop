@@ -134,6 +134,7 @@ Deno.serve(async (req) => {
   // 1b) everything else Apple Health holds, all optional: weight (scales, other apps), food other apps saved,
   //     workouts and menstrual flow. Chop's own writes are recognised and left out, so nothing counts twice.
   const extras = await saveExtras(uid, body as Record<string, unknown>, now);
+  if (extras.any) await sb.from("profiles").update({ health_extras_at: now }).eq("user_id", uid);
 
   // 2) what Apple Health is still missing
   const { data: pend } = await sb.from("days").select("date,weight_start,closed,k,p,c,f,health_weight_at,health_food_at")

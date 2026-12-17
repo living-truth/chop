@@ -50,7 +50,15 @@ const HS = "Chop Health", HKEY = "iPhone Health";
 const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
 const AKEY = "Android Health";
-const runShortcut = (text, back = "today") => "shortcuts://x-callback-url/run-shortcut?name=" + encodeURIComponent(HS) + "&input=text&text=" + encodeURIComponent(text || "{}") + "&x-success=" + encodeURIComponent(location.href.split("#")[0] + "#" + back);
+// One tap runs Chop Health, then (if added) Chop Health Extras, then comes back here. Automations can't be shared,
+// so every in-app sync (Sync now, weigh-in, Connect) chains both through x-callback URLs.
+const HX = "Chop Health Extras";
+const extrasOn = () => { if (!CFG.healthExtrasUrl) return false; const v = store.get("chop_hx", null); return v === null ? !!S.me?.profile?.health_extras_at : !!v; };
+const runShortcut = (text, back = "today") => {
+  const home = location.href.split("#")[0] + "#" + back;
+  const after = extrasOn() ? "shortcuts://x-callback-url/run-shortcut?name=" + encodeURIComponent(HX) + "&x-success=" + encodeURIComponent(home) + "&x-error=" + encodeURIComponent(home) + "&x-cancel=" + encodeURIComponent(home) : home;
+  return "shortcuts://x-callback-url/run-shortcut?name=" + encodeURIComponent(HS) + "&input=text&text=" + encodeURIComponent(text || "{}") + "&x-success=" + encodeURIComponent(after) + "&x-error=" + encodeURIComponent(home);
+};
 async function connectHealth() {
   try {
     for (const t of (S.me?.tokens || []).filter((t) => t.name === HKEY)) await api("/api/tokens/delete", { id: t.id });
@@ -529,12 +537,13 @@ function renderYou() {
   }
   if (connected) {
     g.append(cell("heartbeat", "p", "Connected", "Last synced " + shortD(hk.last_used_at) + ". Steps come in; weight and finished days go to Health.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: runShortcut(null, "you") }, "Sync now")),
-      cell("clock-clockwise", "k", "Make it automatic", "Sync every night without opening Chop", h("i", { class: "ph ph-caret-right muted" }), automationSheet),
-      ...(CFG.healthExtrasUrl ? [cell("plus-circle", "c", "Also bring in weight, other apps' food and cycle", "Add Chop Health Extras, then add it to the same nightly automation", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthExtrasUrl, target: "_blank" }, "Add"))] : []),
+      cell("clock-clockwise", "k", "Also sync at night (optional)", "Every in-app sync already runs both shortcuts. This adds a nightly run while Chop is closed", h("i", { class: "ph ph-caret-right muted" }), automationSheet),
+      ...(CFG.healthExtrasUrl ? [extrasCell()] : []),
       cell("arrows-clockwise", "f", "Reconnect", "If syncing stops working", h("button", { class: "btn ghost sm", text: "Reconnect", onclick: connectHealth })));
   } else {
     g.append(h("div", { class: "cell", style: "display:block" }, h("div", { class: "sub", text: "Lets Chop read your daily steps (for the maintenance estimate) and save your weight and food to Apple Health. Two taps:" })),
       cell("download-simple", "k", "1. Add the Chop Health shortcut", "Opens the Shortcuts app. Tap Add Shortcut.", CFG.healthShortcutUrl ? h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthShortcutUrl, target: "_blank" }, "Add") : h("span", { class: "sub", text: "Coming soon" })),
+      ...(CFG.healthExtrasUrl ? [cell("plus-circle", "c", "Optional: add Chop Health Extras", "Also reads weight from scales, food from other apps and your cycle. Add it before Connect.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthExtrasUrl, target: "_blank", onclick: () => store.set("chop_hx", true) }, "Add"))] : []),
       cell("link", "p", "2. Connect", hk ? "Not connected yet: the shortcut ran but didn't finish linking. Tap Connect to try again." : "Chop opens the shortcut once to link it. Tap Allow when iPhone asks about Health.", h("button", { class: "btn k sm", text: hk ? "Try again" : "Connect", onclick: connectHealth })));
   }
 }
@@ -895,7 +904,8 @@ function healthPrompt(force) {
         h("a", { class: "btn k sm", style: "text-decoration:none", href: CFG.healthShortcutUrl, target: "_blank", onclick: () => store.set("chop_hs_added", 1) }, "Add")),
       cell("link", "p", "2. Connect", "Chop runs it once to link your account. Tap Allow when iPhone asks about Health.",
         h("button", { class: "btn ghost sm", text: tried ? "Try again" : "Connect", onclick: () => { closeSheet(); connectHealth(); } })),
-      cell("clock-clockwise", "c", "3. Make it automatic", "A nightly automation keeps it in sync", h("button", { class: "btn ghost sm", text: "Show me", onclick: automationSheet }))),
+      ...(CFG.healthExtrasUrl ? [cell("plus-circle", "f", "Optional: Chop Health Extras", "Also reads weight from scales, food from other apps and your cycle. Add it before Connect.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthExtrasUrl, target: "_blank", onclick: () => store.set("chop_hx", true) }, "Add"))] : []),
+      cell("clock-clockwise", "c", "3. Make it automatic", "Optional: a nightly automation keeps it in sync even when Chop is closed", h("button", { class: "btn ghost sm", text: "Show me", onclick: automationSheet }))),
     h("button", { class: "btn ghost", style: "width:100%", text: "Not now", onclick: closeSheet }),
     h("div", { class: "sub", style: "text-align:center", text: "It's always in You \u2192 Apple Health." })));
 }
@@ -908,14 +918,22 @@ function renderHealthCard() {
     h("button", { class: "icon-btn", "aria-label": "Hide", style: "width:34px;height:34px;font-size:15px", onclick: () => { store.set("chop_health_card_off", 1); renderHealthCard(); toast("It's in You \u2192 Apple Health whenever you want it"); } }, icon("x", "bold")),
     h("div", { class: "acts" }, h("button", { class: "btn k sm", text: "Set it up", onclick: () => healthPrompt(true) })));
 }
+function extrasCell() {
+  const on = extrasOn(), at = S.me?.profile?.health_extras_at;
+  const sw = h("input", { type: "checkbox", "aria-label": "Chop Health Extras" }); sw.checked = on;
+  sw.addEventListener("change", () => { store.set("chop_hx", sw.checked); renderYou(); toast(sw.checked ? "Extras will run after each sync" : "Extras off"); });
+  return h("div", null,
+    cell("plus-circle", "c", "Extras: weight, other apps' food, cycle", on ? (at ? "On. Last read " + shortD(at) + ". Runs after each sync." : "On. Runs after each sync. Add the shortcut first if you haven't.") : "Off. Add Chop Health Extras, then turn this on.", h("span", { class: "switch" }, sw, h("span"))),
+    !at ? cell("download-simple", "c", "Get Chop Health Extras", "Read-only. It never changes your Health data.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthExtrasUrl, target: "_blank", onclick: () => store.set("chop_hx", true) }, "Add")) : null);
+}
 function automationSheet() {
   openSheet("Make it automatic", h("div", { style: "display:grid;gap:14px" },
-    h("div", { class: "sub", text: "One-time setup on this iPhone. After this, steps, weight and food stay in sync every night, even if you only log from your laptop or another AI." }),
+    h("div", { class: "sub", text: "Optional. Chop already syncs whenever you tap Sync or log a weigh-in. This one-time setup also syncs every night when Chop is closed." }),
     h("ol", { class: "steps" },
       h("li", { text: "Open Shortcuts and tap Automation at the bottom." }),
       h("li", { text: "Tap + (or New Automation), then Time of Day." }),
       h("li", { text: "Set 23:55 and Daily. Choose Run Immediately and turn off Notify When Run. Tap Next." }),
-      h("li", { text: "Pick Chop Health, then Done." }),
+      h("li", { text: "Pick Chop Health. If you use Chop Health Extras, add a second Run Shortcut for it. Then Done." }),
       h("li", { text: "Tap the new automation and run it once to check it works." })),
     h("div", { class: "sub", text: "If a night's run ever fails, iPhone may have been locked. Move the time to when you're usually still on your phone, like 22:00. Saving your weigh-in also syncs." }),
     h("a", { class: "btn k", href: "shortcuts://", style: "text-decoration:none" }, icon("arrow-square-out"), "Open Shortcuts")));
