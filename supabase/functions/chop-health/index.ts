@@ -1,5 +1,6 @@
-// Chop Health: the one endpoint the iPhone shortcut calls.
+// Chop Health: the one endpoint the iPhone shortcuts (and the Android helper) call.
 //   POST /functions/v1/chop-health?key=fl_...   body: {"days":[{"date":"2026-12-15","steps":"8420"}, ...]}
+//   Optional, from Chop Health Extras: weights, energy/protein/carbs/fat (daily totals), flow, workouts.
 // 1) saves daily step totals from Apple Health;
 // 2) returns what Apple Health is still missing from Chop (each day's morning weight, and each finished day's
 //    calories and macros); 3) on ?ack=1, marks what the shortcut confirms it wrote, so nothing is written twice or lost.
@@ -20,6 +21,67 @@ function isoDay(v: unknown): string | null {
   m = s.match(/([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/); if (m && MONTHS[m[1].toLowerCase()]) return `${m[3]}-${String(MONTHS[m[1].toLowerCase()]).padStart(2, "0")}-${m[2].padStart(2, "0")}`;
   m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
   const t = Date.parse(s); return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
+}
+
+// "77.1 kg", "77,1", "2,100 kcal" and "2100" all read correctly.
+const numv = (v: unknown) => {
+  let s = String(v ?? "").replace(/[^0-9.,\-]/g, "");
+  if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, ""); else if (/^-?\d+,\d+$/.test(s)) s = s.replace(",", "."); else s = s.replace(/,/g, "");
+  const n = parseFloat(s); return Number.isFinite(n) ? n : null;
+};
+type Pt = { date?: unknown; value?: unknown; kg?: unknown };
+// Per-day values from a list of {date, value}: grouped samples sum; for weight the first reading of the day wins.
+function perDay(arr: unknown, first = false) {
+  const m = new Map<string, number>();
+  for (const r of (Array.isArray(arr) ? arr : []) as Pt[]) {
+    const d = isoDay(r.date), v = numv(r.value ?? r.kg); if (!d || v == null) continue;
+    if (first) { if (!m.has(d)) m.set(d, v); } else m.set(d, (m.get(d) ?? 0) + v);
+  }
+  return m;
+}
+const ACT: Record<string, string> = { run: "running", walk: "walking", cycl: "cycling", bik: "cycling", swim: "swimming", strength: "strength", weight: "strength", functional: "strength", hiit: "hiit", interval: "hiit", soccer: "football", football: "football", basketball: "basketball", yoga: "yoga", danc: "dance" };
+const actType = (t: string) => { const l = t.toLowerCase(); for (const k in ACT) if (l.includes(k)) return ACT[k]; return "other"; };
+const MET: Record<string, number> = { running: 9.8, walking: 3.8, cycling: 7.5, swimming: 7, strength: 5, hiit: 8, football: 7, basketball: 6.5, yoga: 2.5, dance: 5, other: 5 };
+async function saveExtras(uid: string, b: Record<string, unknown>, now: string) {
+  const W = perDay(b.weights, true), K = perDay(b.energy), P = perDay(b.protein), C = perDay(b.carbs), F = perDay(b.fat);
+  const flow = new Map<string, string>();
+  for (const r of (Array.isArray(b.flow) ? b.flow : []) as Pt[]) { const d = isoDay(r.date); if (d) flow.set(d, String(r.value ?? "unspecified").toLowerCase().replace(/[^a-z ]/g, "").trim() || "unspecified"); }
+  const dates = [...new Set([...W.keys(), ...K.keys(), ...flow.keys()])];
+  const out = { any: false, weights: 0, intake_days: 0, cycle_days: 0, workouts: 0 };
+  if (dates.length) {
+    out.any = true;
+    const { data: ds } = await sb.from("days").select("date,weight_start,k,p,c,f,health_weight_at,health_food_at").eq("user_id", uid).in("date", dates);
+    const chop = new Map(((ds ?? []) as { date: string; weight_start: number | null; k: number; p: number; c: number; f: number; health_weight_at: string | null; health_food_at: string | null }[]).map((d) => [String(d.date).slice(0, 10), d]));
+    // weight: skip readings that are Chop's own weigh-in written back to Health
+    const wRows = [...W].filter(([d, kg]) => { const c = chop.get(d); return kg >= 25 && kg <= 300 && !(c && c.weight_start != null && c.health_weight_at && Math.abs(Number(c.weight_start) - kg) < 0.05); })
+      .map(([date, kg]) => ({ user_id: uid, date, weight_kg: Math.round(kg * 100) / 100, updated_at: now }));
+    if (wRows.length && !(await sb.from("health_days").upsert(wRows, { onConflict: "user_id,date" })).error) out.weights = wRows.length;
+    // food: Health's daily total minus what Chop itself wrote that day = what other apps logged
+    const iRows = [...K].map(([date, k]) => {
+      const c = chop.get(date), own = c && c.health_food_at ? c : null;
+      const other = (tot: number | undefined, mine: number | undefined) => Math.max(0, r1((tot ?? 0) - Number(mine ?? 0)));
+      const ok = other(k, own?.k);
+      return ok < 30 ? { user_id: uid, date, in_k: null, in_p: null, in_c: null, in_f: null, updated_at: now }
+        : { user_id: uid, date, in_k: ok, in_p: other(P.get(date), own?.p), in_c: other(C.get(date), own?.c), in_f: other(F.get(date), own?.f), updated_at: now };
+    });
+    if (iRows.length && !(await sb.from("health_days").upsert(iRows, { onConflict: "user_id,date" })).error) out.intake_days = iRows.filter((r) => r.in_k != null).length;
+    const fRows = [...flow].map(([date, f]) => ({ user_id: uid, date, cycle_flow: f, updated_at: now }));
+    if (fRows.length && !(await sb.from("health_days").upsert(fRows, { onConflict: "user_id,date" })).error) out.cycle_days = fRows.length;
+  }
+  // workouts from a watch or other apps; a workout already logged by hand (same day and kind) is not added again
+  const ws = (Array.isArray(b.workouts) ? b.workouts : []) as { start?: unknown; type?: unknown; minutes?: unknown }[];
+  if (ws.length) {
+    out.any = true;
+    const { data: mine } = await sb.from("activities").select("date,type,source").eq("user_id", uid).gte("date", new Date(Date.now() - 100 * 86400000).toISOString().slice(0, 10));
+    const manual = new Set(((mine ?? []) as { date: string; type: string; source: string }[]).filter((a) => a.source === "manual").map((a) => `${String(a.date).slice(0, 10)}|${a.type}`));
+    for (const w of ws) {
+      const date = isoDay(w.start), mins = numv(w.minutes); if (!date || !mins || mins < 5) continue;
+      const type = actType(String(w.type ?? "other")); if (manual.has(`${date}|${type}`)) continue;
+      const r = await sb.from("activities").upsert({ user_id: uid, date, type, minutes: Math.round(mins), intensity: "moderate", met: MET[type], source: "apple-health", ext_id: `ah-${String(w.start)}-${type}` }, { onConflict: "user_id,ext_id" });
+      if (!r.error) out.workouts++;
+    }
+  }
+  return out;
 }
 
 Deno.serve(async (req) => {
@@ -69,6 +131,10 @@ Deno.serve(async (req) => {
     await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/food-log/api/refresh-days`, { method: "POST", signal: AbortSignal.timeout(8000), headers: { "content-type": "application/json", "x-api-key": key }, body: JSON.stringify({ dates: changed }) }).catch(() => null);
   }
 
+  // 1b) everything else Apple Health holds, all optional: weight (scales, other apps), food other apps saved,
+  //     workouts and menstrual flow. Chop's own writes are recognised and left out, so nothing counts twice.
+  const extras = await saveExtras(uid, body as Record<string, unknown>, now);
+
   // 2) what Apple Health is still missing
   const { data: pend } = await sb.from("days").select("date,weight_start,closed,k,p,c,f,health_weight_at,health_food_at")
     .eq("user_id", uid).or("health_weight_at.is.null,health_food_at.is.null").order("date").limit(60);
@@ -80,5 +146,5 @@ Deno.serve(async (req) => {
     if (item.weight_kg != null || item.kcal != null) health.push(item);
   }
   // Not marked here: the shortcut confirms with ?ack=1 after writing, so a failed run never loses anything.
-  return json({ ok: true, days_synced, health });
+  return json({ ok: true, days_synced, ...(extras.any ? { extras } : {}), health });
 });

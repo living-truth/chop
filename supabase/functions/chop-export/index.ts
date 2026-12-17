@@ -15,7 +15,7 @@ Deno.serve(async (req) => {
   const uid = who.user.id;
   const [days, steps, activities] = await Promise.all([
     sb.from("days").select("date,weight_start,closed,entries,k,p,c,f,tk,tp,tc,tf,est_out").eq("user_id", uid).order("date"),
-    sb.from("health_days").select("date,steps").eq("user_id", uid).order("date"),
+    sb.from("health_days").select("date,steps,weight_kg,in_k,in_p,in_c,in_f,cycle_flow").eq("user_id", uid).order("date"),
     sb.from("activities").select("date,type,minutes,intensity,source").eq("user_id", uid).order("date"),
   ]);
   const bad = days.error || steps.error || activities.error;

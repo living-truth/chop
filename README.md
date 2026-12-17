@@ -43,6 +43,9 @@ A food, weight and movement tracker that anyone can sign up to. Each person's lo
    - `PROVIDER_SECRET`: a long random string. It encrypts everyone's AI keys. On a Mac you can generate one with `openssl rand -hex 32`. **Never change it later**, or saved AI keys stop working.
    - `DEFAULT_GEMINI_KEY` (optional): your own free Gemini key from aistudio.google.com. It's a shared last resort for anyone with no working AI of their own. Usage comes out of your key's free quota, so leave it out if you'll share the app widely.
 
+### Deploying food-log
+The Supabase connector accepts at most 64 KB per deploy, so `food-log/index.ts` is deployed as a comment-free build: `npx esbuild supabase/functions/food-log/index.ts --loader:.ts=ts --format=esm --target=es2022 --outfile=build/food-log/index.ts`, plus `env.ts` and `providers.ts` as they are. The readable source in the repo is the one to edit.
+
 ### 3. App (GitHub Pages)
 
 1. Put your project URL and **anon public** key (Project Settings → API) into `docs/config.js`. Both are safe to publish.

@@ -41,7 +41,7 @@ const P = () => S.me?.profile || { k: 2500, p: 150, c: 300, f: 70, bone_share: 0
 const totals = (d) => (d.entries || []).length ? d.entries.reduce((t, e) => ({ k: t.k + (+e.k || 0), p: t.p + (+e.p || 0), c: t.c + (+e.c || 0), f: t.f + (+e.f || 0) }), { k: 0, p: 0, c: 0, f: 0 }) : { k: +d.k || 0, p: +d.p || 0, c: +d.c || 0, f: +d.f || 0 };
 const targetsOf = (d) => ({ k: +(d.tk ?? P().k), p: +(d.tp ?? P().p), c: +(d.tc ?? P().c), f: +(d.tf ?? P().f) });
 const openDay = () => { for (let i = S.days.length - 1; i >= 0; i--) if (!S.days[i].closed) return S.days[i]; return null; };
-const weights = () => S.days.filter((r) => r.weight_start).map((r) => ({ date: String(r.date).slice(0, 10), kg: +r.weight_start }));
+const weights = () => { const own = S.days.filter((r) => r.weight_start).map((r) => ({ date: String(r.date).slice(0, 10), kg: +r.weight_start })), have = new Set(own.map((w) => w.date)); return [...own, ...(S.health || []).filter((r) => r.weight_kg != null && !have.has(r.date)).map((r) => ({ date: r.date, kg: +r.weight_kg, health: true }))].sort((a, b) => (a.date < b.date ? -1 : 1)); };
 const foodById = (id) => S.foods.find((f) => f.id === id) || null;
 const rateText = (f) => (f.basis === "unit" ? "per " + (f.unit || "unit") : "per " + fmt(f.per || 100) + "g") + " · " + fmt(f.k) + " kcal · P " + fmt(f.p, 1) + " · C " + fmt(f.c, 1) + " · F " + fmt(f.f, 1);
 
@@ -59,7 +59,9 @@ async function connectHealth() {
   } catch (e) { toast(e.message); }
 }
 async function reload() {
-  const [days, foods, today, me] = await Promise.all([tool("get_history", { days: 400, entries: true }), tool("search_foods", {}), tool("get_today", {}), api("/api/me")]);
+  const today = await tool("get_today", {}); // opens today's log if the 6 am rollover is due
+  const [days, foods, me, hd] = await Promise.all([tool("get_history", { days: 400, entries: true }), tool("search_foods", {}), api("/api/me"), tool("get_health_days", { days: 120 }).catch(() => [])]);
+  S.health = (hd || []).map((r) => ({ ...r, date: String(r.date).slice(0, 10) }));
   S.days = days.map((d) => ({ ...d, date: String(d.date).slice(0, 10) })).sort((a, b) => (a.date < b.date ? -1 : 1));
   S.foods = foods; S.move = today.movement; S.me = me; S.maint = null;
   render();
@@ -106,6 +108,7 @@ function renderToday() {
   $("pre").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   renderWeighCard(d);
   renderHealthCard();
+  renderCycle();
   renderRecap();
   const rg = $("rings"), lg = $("legend"), ft = $("hero-foot"); clear(rg); clear(lg); clear(ft);
   if (!d) {
@@ -141,15 +144,18 @@ function renderToday() {
 // First thing on Today when today hasn't started: the morning weigh-in (it closes the previous day and opens today).
 function renderWeighCard(d) {
   const box = $("weighcard"); clear(box);
-  const today = todayStr();
-  if (d && d.date === today) { box.hidden = true; return; }
+  const today = todayStr(), early = !d || d.date < today; // before 6 am the open day is still yesterday
+  if (!early && (d.weight_start || store.get("chop_weigh_skip", "") === today)) { box.hidden = true; return; }
   box.hidden = false;
-  const inp = h("input", { id: "wc-kg", type: "text", inputmode: "decimal", placeholder: "e.g. 76.40", "aria-label": "Morning weight in kg", autocomplete: "off" });
+  const inp = h("input", { id: "wc-kg", type: "text", inputmode: "decimal", placeholder: "e.g. 76.40", "aria-label": "Weight in kg", autocomplete: "off" });
   const go = () => { const kg = num(inp.value); if (kg == null || kg < 25 || kg > 300) { toast("Enter your weight in kg"); return; } weighIn(kg); };
   inp.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
-  box.append(h("div", { class: "sub", text: "Good morning" }), h("h2", { text: "Start today with your weigh\u2011in" }),
-    h("div", { class: "sub", text: d ? "Logging it closes " + wk(d.date) + " " + shortD(d.date) + " and opens today." : "Logging it opens today." }),
-    h("div", { class: "wrow" }, inp, h("button", { class: "btn k", text: "Log", onclick: go })));
+  if (early) box.append(h("div", { class: "sub", text: "Up early" }), h("h2", { text: "Start today with a weigh\u2011in?" }),
+    h("div", { class: "sub", text: d ? "Optional. It closes " + wk(d.date) + " " + shortD(d.date) + " now; otherwise a new day starts at 6 am." : "Optional. A new day starts at 6 am either way." }));
+  else box.append(h("div", { class: "row between" }, h("div", null, h("div", { class: "sub", text: "Optional" }), h("h2", { text: "Weighed yourself today?" })),
+      h("button", { class: "btn ghost sm", text: "Not today", onclick: () => { store.set("chop_weigh_skip", today); renderWeighCard(d); } })),
+    h("div", { class: "sub", text: "Each weigh-in, or a smart scale in Apple Health, sharpens your maintenance estimate." }));
+  box.append(h("div", { class: "wrow" }, inp, h("button", { class: "btn k", text: "Log", onclick: go })));
 }
 function renderRecap() {
   const box = $("recap"); clear(box);
@@ -159,7 +165,7 @@ function renderRecap() {
   const t = totals(last), g = targetsOf(last), est = last.est_out != null ? +last.est_out : null, diff = est != null ? Math.round((t.k - est) / 10) * 10 : null;
   const wch = last.weight_start && od.weight_start ? r1((od.weight_start - last.weight_start) * 100) / 100 : null;
   box.hidden = false;
-  box.append(h("div", { class: "row between" }, h("div", null, h("div", { class: "sub", text: "Yesterday · " + wk(last.date) + " " + shortD(last.date) }), h("h2", { style: "margin-top:2px", text: "How the day closed" })),
+  box.append(h("div", { class: "row between" }, h("div", null, h("div", { class: "sub", text: (last.date === new Date(Date.parse(todayStr()) - 86400000).toISOString().slice(0, 10) ? "Yesterday · " : "Last logged day · ") + wk(last.date) + " " + shortD(last.date) }), h("h2", { style: "margin-top:2px", text: "How the day closed" })),
     h("button", { class: "icon-btn", "aria-label": "Dismiss", style: "width:36px;height:36px;font-size:17px", onclick: () => { store.set("chop_recap_seen", last.date); renderRecap(); } }, icon("x", "bold"))),
     h("div", { class: "kpi" },
       h("div", null, h("b", { class: "num", text: fmt(t.k) }), h("span", { text: "eaten, goal " + fmt(g.k) })),
@@ -216,7 +222,7 @@ function previewParse(o) {
   if (intent === "plan") lines.forEach((l) => { if (l.grams == null && l.qty == null) l.solve = true; });
   const drip = num(o.drip_g);
   if (!lines.length && !drip) return showMessage("I couldn't find a food in that. Try adding the amount.");
-  if (intent !== "plan" && !d) return showMessage("Log your morning weight first to open the day.");
+  if (intent !== "plan" && !d) return showMessage("Today's log isn't open yet. Pull down to refresh and try again.");
   S.pending = { type: intent === "plan" ? "plan" : "log", lines, drip, ai: o._ai }; renderPending();
 }
 function solveAmount(l, d) { const left = (d ? targetsOf(d).k - totals(d).k : P().k); const one = calc(l.food, l.food.basis === "unit" ? { qty: 1 } : { grams: 100, bone: l.bone }); if (one.k <= 0 || left <= 0) return 0; return l.food.basis === "unit" ? Math.floor(left / one.k) : Math.floor(left / one.k * 100); }
@@ -494,7 +500,8 @@ function renderYou() {
   const th = store.get("chop_theme", "system");
   const seg = h("div", { class: "seg", role: "group", "aria-label": "Appearance" }, ...[["system", "Auto"], ["light", "Light"], ["dark", "Dark"]].map(([v, l]) => h("button", { "aria-pressed": String(v === th), text: l, onclick: () => { applyTheme(v); renderYou(); } })));
   g.append(h("h3", { text: "Appearance and help" }), cell("circle-half", "c", "Appearance", "Auto follows your phone", seg),
-    cell("signpost", "k", "Show me around", "Replay the quick tour", h("i", { class: "ph ph-caret-right muted" }), () => { store.set("chop_tour_done", 0); showWelcome(); }));
+    cell("signpost", "k", "Show me around", "Replay the quick tour", h("i", { class: "ph ph-caret-right muted" }), () => { store.set("chop_tour_done", 0); showWelcome(); }),
+    ...(cycleInfo() ? [cell("drop", "f", "Cycle card on Today", "From Apple Health. Only you see it.", h("span", { class: "switch" }, (() => { const c = h("input", { type: "checkbox", "aria-label": "Cycle card" }); c.checked = !store.get("chop_cycle_off", 0); c.addEventListener("change", () => { store.set("chop_cycle_off", c.checked ? 0 : 1); render(); }); return c; })(), h("span")))] : []));
   // health
   g = $("g-health"); clear(g);
   if (IS_ANDROID) { g.append(h("h3", { text: "Health Connect" })); androidHealth(g, me); return; }
@@ -510,6 +517,7 @@ function renderYou() {
   if (connected) {
     g.append(cell("heartbeat", "p", "Connected", "Last synced " + shortD(hk.last_used_at) + ". Steps come in; weight and finished days go to Health.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: runShortcut(null, "you") }, "Sync now")),
       cell("clock-clockwise", "k", "Make it automatic", "Sync every night without opening Chop", h("i", { class: "ph ph-caret-right muted" }), automationSheet),
+      ...(CFG.healthExtrasUrl ? [cell("plus-circle", "c", "Also bring in weight, other apps' food and cycle", "Add Chop Health Extras, then add it to the same nightly automation", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthExtrasUrl, target: "_blank" }, "Add"))] : []),
       cell("arrows-clockwise", "f", "Reconnect", "If syncing stops working", h("button", { class: "btn ghost sm", text: "Reconnect", onclick: connectHealth })));
   } else {
     g.append(h("div", { class: "cell", style: "display:block" }, h("div", { class: "sub", text: "Lets Chop read your daily steps (for the maintenance estimate) and save your weight and food to Apple Health. Two taps:" })),
@@ -553,6 +561,36 @@ async function connectAndroid() {
     // Android intent: opens the Chop Health app with the key; falls back to the download page if it isn't installed.
     location.href = "intent://connect?key=" + encodeURIComponent(r.token) + "#Intent;scheme=chophealth;package=" + (CFG.androidHelperPackage || "online.chop.health") + ";S.browser_fallback_url=" + encodeURIComponent(CFG.androidHelperUrl) + ";end";
   } catch (e) { toast(e.message); }
+}
+/* ---------- Cycle (from Apple Health menstrual flow) ---------- */
+// Sources: Tucker et al., Nutr Rev 2025 (energy intake ~168 kcal/day higher in the luteal phase, pooled);
+// NIH Office of Dietary Supplements, Iron fact sheet (RDA 18 mg/day for women 19-50 vs 8 mg for men).
+function cycleInfo() {
+  const flow = (S.health || []).filter((r) => r.cycle_flow && r.cycle_flow !== "none").map((r) => r.date).sort();
+  if (!flow.length) return null;
+  const set = new Set(flow), prev = (d) => new Date(Date.parse(d) - 86400000).toISOString().slice(0, 10);
+  const starts = flow.filter((d) => !set.has(prev(d)) && !set.has(prev(prev(d))));
+  const last = starts[starts.length - 1], today = todayStr();
+  const day = Math.floor((Date.parse(today) - Date.parse(last)) / 86400000) + 1;
+  const gaps = starts.slice(1).map((d, i) => (Date.parse(d) - Date.parse(starts[i])) / 86400000).filter((g) => g >= 21 && g <= 45);
+  const len = gaps.length ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length) : 28;
+  if (day > len + 10) return null; // data too old to say
+  const ovu = len - 14, onPeriod = set.has(today) || set.has(prev(today)) || day <= 5;
+  const phase = onPeriod ? "period" : day < ovu - 1 ? "follicular" : day <= ovu + 1 ? "ovulation" : "luteal";
+  return { day, len, phase, known: gaps.length > 0 };
+}
+function renderCycle() {
+  const box = $("cyclecard"); if (!box) return; clear(box);
+  const c = cycleInfo(), calm = !!P().calm_mode; box.hidden = !c || store.get("chop_cycle_off", 0); if (box.hidden) return;
+  const tips = {
+    period: ["Period", "Periods use up iron. Beans, kontomire and other leafy greens, fish, meat and eggs help, with vitamin C (oranges, tomatoes) to absorb more."],
+    follicular: ["Follicular phase", "Appetite tends to be lower in this half of the cycle than in the week or two before a period."],
+    ovulation: ["Around ovulation", "Appetite is often at its lowest around now. Nothing to change; your usual plan is fine."],
+    luteal: ["Luteal phase", calm ? "Hunger often runs a little higher in the week or two before a period. A filling, protein-rich snack can help; that's normal, not a slip." : "Hunger often runs a little higher before a period: in studies, about 170 kcal a day more on average. A filling, protein-rich snack can help; that's normal, not a slip."],
+  }[c.phase];
+  box.append(h("div", { class: "ic" }, icon("drop", "duotone")),
+    h("div", null, h("div", { class: "sub", text: "Cycle day " + c.day + (c.known ? " of about " + c.len : "") + " \u00b7 from Apple Health" }), h("b", { text: tips[0] }), h("div", { class: "sub", style: "margin-top:4px", text: tips[1] })),
+    h("button", { class: "icon-btn", "aria-label": "Hide cycle card", style: "width:34px;height:34px;font-size:15px", onclick: () => { store.set("chop_cycle_off", 1); renderCycle(); toast("Hidden. Turn it back on in You \u2192 Appearance and help"); } }, icon("x", "bold")));
 }
 /* ---------- Batch cooking: weigh what goes in, weigh the cooked pot ---------- */
 function renderRecipe(pv, p) {
@@ -653,9 +691,10 @@ function exportModel(X, range) {
   const days = (X.days || []).filter((d) => inR(d.date));
   const byDay = Object.fromEntries(days.map((d) => [d.date, d]));
   const steps = Object.fromEntries((X.steps || []).filter((r) => inR(r.date) && r.steps != null).map((r) => [r.date, Number(r.steps)]));
+  const hd = Object.fromEntries((X.steps || []).filter((r) => inR(r.date)).map((r) => [String(r.date).slice(0, 10), r]));
   const acts = (X.activities || []).filter((a) => inR(a.date));
   const actMin = {}; acts.forEach((a) => (actMin[a.date] = (actMin[a.date] || 0) + Number(a.minutes || 0)));
-  const dates = [...new Set([...Object.keys(byDay), ...Object.keys(steps), ...Object.keys(actMin)])].sort();
+  const dates = [...new Set([...Object.keys(byDay), ...Object.keys(hd).filter((d) => hd[d].steps != null || hd[d].weight_kg != null || hd[d].in_k != null || hd[d].cycle_flow), ...Object.keys(actMin)])].sort();
   const rows = dates.map((date) => {
     const d = byDay[date], has = d && (d.entries || []).length > 0;
     return {
@@ -663,7 +702,8 @@ function exportModel(X, range) {
       k: has ? xr0(d.k) : null, p: has ? xr1(d.p) : null, c: has ? xr1(d.c) : null, f: has ? xr1(d.f) : null,
       goal: d?.tk != null ? xr0(d.tk) : null, vs: has && d?.tk != null ? xr0(d.k - d.tk) : null,
       maint: d?.est_out != null ? xr0(d.est_out) : null,
-      status: d ? (d.closed ? "Closed" : "Open") : "Steps only",
+      hw: hd[date]?.weight_kg != null ? xr1(hd[date].weight_kg) : null, ok: hd[date]?.in_k != null ? xr0(hd[date].in_k) : null, flow: hd[date]?.cycle_flow || null,
+      status: d ? (d.closed ? "Closed" : "Open") : "Apple Health only",
       entries: d?.entries || [],
     };
   });
@@ -696,9 +736,9 @@ function buildXlsx(M) {
     [], ["Goal", P().k + " kcal / " + P().p + "g protein / " + P().c + "g carbs / " + P().f + "g fat"], ["Ceiling (kcal)", P().ceiling ?? null],
   ], [34, 26, 14]), "Summary");
   X.utils.book_append_sheet(wb, sheet([
-    ["Date", "Morning weight (kg)", "Steps", "Workouts (min)", "kcal", "Protein (g)", "Carbs (g)", "Fat (g)", "Goal (kcal)", "vs goal (kcal)", "Est. maintenance (kcal)", "Status"],
-    ...M.rows.map((r) => [r.date, r.weight, r.steps, r.workout, r.k, r.p, r.c, r.f, r.goal, r.vs, r.maint, r.status]),
-  ], [12, 18, 9, 14, 8, 11, 10, 9, 11, 13, 21, 11]), "Days");
+    ["Date", "Weigh-in (kg)", "Apple Health weight (kg)", "Steps", "Workouts (min)", "kcal", "Protein (g)", "Carbs (g)", "Fat (g)", "Goal (kcal)", "vs goal (kcal)", "Est. maintenance (kcal)", "Other apps (kcal)", "Period flow", "Status"],
+    ...M.rows.map((r) => [r.date, r.weight, r.hw, r.steps, r.workout, r.k, r.p, r.c, r.f, r.goal, r.vs, r.maint, r.ok, r.flow, r.status]),
+  ], [12, 14, 22, 9, 14, 8, 11, 10, 9, 11, 13, 21, 16, 12, 16]), "Days");
   X.utils.book_append_sheet(wb, sheet([
     ["Date", "Item", "kcal", "Protein (g)", "Carbs (g)", "Fat (g)"],
     ...M.rows.flatMap((r) => r.entries.map((e) => [r.date, e.name, xr0(e.k), xr1(e.p), xr1(e.c), xr1(e.f)])),
@@ -723,7 +763,7 @@ function buildPdf(M) {
   doc.setTextColor(...CREAM); doc.setFont("helvetica", "bold"); doc.setFontSize(24); doc.text("Chop", m, 50);
   doc.setFont("helvetica", "normal"); doc.setFontSize(11);
   doc.text(lat1(who() + "  |  " + (M.from && M.to ? longD(M.from) + " - " + longD(M.to) : "No data in this range")), m, 72);
-  doc.setFontSize(9); doc.text("Food, weight, steps and workouts. Exported " + lat1(new Date().toLocaleString()), m, 88);
+  doc.setFontSize(9); doc.text("Food, weight, steps and workouts. * = weight from Apple Health. Exported " + lat1(new Date().toLocaleString()), m, 88);
   // summary tiles
   const s = M.sum, tiles = [
     ["Days", pf(s.days), s.foodDays + " with food"],
@@ -753,7 +793,7 @@ function buildPdf(M) {
   tbl({
     startY: y,
     head: [["Date", "Weight", "Steps", "Workout", "kcal", "P", "C", "F", "vs goal", "Maint.", ""]],
-    body: days.map((r) => [lat1(shortD(r.date) + " " + r.date.slice(0, 4)), r.weight != null ? pf(r.weight, 2) : "", pf(r.steps), r.workout ? r.workout + " min" : "", pf(r.k), pf(r.p, 1), pf(r.c, 1), pf(r.f, 1), r.vs != null ? (r.vs > 0 ? "+" : "") + pf(r.vs) : "", pf(r.maint), r.status === "Open" ? "open" : r.status === "Steps only" ? "steps" : ""]),
+    body: days.map((r) => [lat1(shortD(r.date) + " " + r.date.slice(0, 4)), r.weight != null ? pf(r.weight, 2) : r.hw != null ? pf(r.hw, 2) + "*" : "", pf(r.steps), r.workout ? r.workout + " min" : "", pf(r.k), pf(r.p, 1), pf(r.c, 1), pf(r.f, 1), r.vs != null ? (r.vs > 0 ? "+" : "") + pf(r.vs) : "", pf(r.maint), r.status === "Open" ? "open" : r.status === "Apple Health only" ? "health" : ""]),
     columnStyles: { 1: { halign: "right" }, 2: { halign: "right" }, 3: { halign: "right" }, 4: { halign: "right", fontStyle: "bold" }, 5: { halign: "right" }, 6: { halign: "right" }, 7: { halign: "right" }, 8: { halign: "right" }, 9: { halign: "right" }, 10: { textColor: MUT, fontSize: 7.5 } },
   });
   // food, one block per day (newest first)
@@ -951,7 +991,7 @@ const copy = async (text, ok = "Copied") => { try { await navigator.clipboard.wr
 /* ---------- first-run welcome + guided tour ---------- */
 const SLIDES = [
   ["chat-circle-text", "k", "Log food like you'd text a friend", "Type “284g cassava, 2 chicken patties”. Your AI reads it; Chop does every calculation from your saved labels."],
-  ["scales", "p", "Your day starts with a weigh-in", "Each morning, log your weight. It closes yesterday and starts today, so your days and your trend stay clean."],
+  ["scales", "p", "A fresh day every morning", "Chop starts a new day at 6 am. Weigh in whenever you like: each weigh-in, or a smart scale in Apple Health, sharpens your maintenance estimate."],
   ["sneaker-move", "c", "Steps and workouts count", "Apple Health sends your steps. Log anything your phone can't see, like swimming. Chop learns your real maintenance over time."],
   ["sparkle", "f", "Works with any AI", "Chop's free AI reads your messages from day one. Link your own any time, or keep chatting in ChatGPT or Claude. They all share one log."],
 ];
@@ -967,7 +1007,7 @@ function showWelcome() {
   w.append(slides, dots, h("div", { class: "bar" }, h("button", { class: "btn ghost", text: "Skip", onclick: () => { w.hidden = true; store.set("chop_tour_done", 1); setTimeout(() => healthPrompt(), 300); } }), next));
 }
 const TOUR = [
-  { tab: "today", el: () => (!$("weighcard").hidden ? $("weighcard") : $("hero")), t: "Start here every morning", p: "Log your weight before you eat. It closes yesterday, opens today, and shows you how yesterday went." },
+  { tab: "today", el: () => (!$("weighcard").hidden ? $("weighcard") : $("hero")), t: "A new day at 6 am", p: "Each day starts on its own at 6 am, so late-night snacks count to the day before. Weigh in whenever you like; it's optional." },
   { tab: "today", el: () => $("hero"), t: "Your day at a glance", p: "The big number is what's left of your calorie goal. The rings are calories, protein, carbs and fat, filling as you log." },
   { tab: "today", el: () => $("composer"), t: "Tell Chop what you ate", p: "Type or dictate it, or snap a nutrition label. You'll see a preview with every number before anything is saved." },
   { tab: "today", el: () => $("movecard"), t: "Movement", p: "Steps arrive from Apple Health. Log a workout your phone missed and it counts toward your estimate." },

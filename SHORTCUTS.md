@@ -28,3 +28,12 @@ Tap **Reconnect** in You → Apple Health. That makes a new key and hands it to 
 1. Sign it on a Mac: `shortcuts sign -m anyone -i "Chop Health.shortcut" -o "signed/Chop Health.shortcut"`
 2. Add the signed file on an iPhone, then Share → Copy iCloud Link.
 3. Put the link in `docs/config.js` as `healthShortcutUrl`.
+
+
+## Chop Health Extras (beta): read more from Apple Health
+Read-only, and separate from Chop Health so it can't break the main sync. It sends Chop:
+- **Weight** from smart scales or other apps (90 days). Chop leaves out its own weigh-ins.
+- **Food other apps logged** (daily calories, protein, carbs, fat). Chop subtracts what it wrote itself, so nothing counts twice. It counts only for days with no food logged in Chop.
+- **Menstrual flow** (120 days). Today shows the cycle phase with evidence-based food notes; anyone can hide it.
+
+Add it to the same nightly automation as a second "Run Shortcut" action, after Chop Health. If a run stops at a type someone has no data for, it's the last step, so everything before it has already been sent.

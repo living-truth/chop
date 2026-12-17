@@ -82,9 +82,29 @@ async function authenticate(req: Request, url: URL): Promise<Ctx | null> {
 
 // ---------- data access (always scoped to the caller) ----------
 const getFoods = async (x: Ctx) => (must(await sb.from("foods").select("*").eq("user_id", x.uid).order("name")) ?? []) as Food[];
+// A log day runs from 06:00 to 06:00 local time, so late-night snacks count to the day before.
+// A weigh-in before 06:00 starts the new day early. Weigh-ins are optional.
+const DAY_START_HOUR = Number(Deno.env.get("DAY_START_HOUR") ?? 6);
+const logDay = (tz: string) => dayIn(tz, new Date(Date.now() - DAY_START_HOUR * 3600000));
 async function openDay(x: Ctx): Promise<Day | null> {
-  const d = must(await sb.from("days").select("*").eq("user_id", x.uid).eq("closed", false).order("date", { ascending: false }).limit(1)) as Day[];
-  return d?.[0] ?? null;
+  const d = (must(await sb.from("days").select("*").eq("user_id", x.uid).eq("closed", false).order("date", { ascending: false }).limit(1)) as Day[])?.[0] ?? null;
+  const ld = logDay(x.tz);
+  if (d && d.date >= ld) return d;
+  if (d) await closeDay(x, d); // the 06:00 rollover
+  const ex = (await sb.from("days").select("*").eq("user_id", x.uid).eq("date", ld).maybeSingle()).data as Day | null;
+  if (ex && !ex.closed) return ex;
+  const p = x.profile;
+  const nd: Day = ex ? { ...ex, closed: false } : { user_id: x.uid, date: ld, weight_start: null, closed: false, entries: [], tk: p.k, tp: p.p, tc: p.c, tf: p.f, k: 0, p: 0, c: 0, f: 0 };
+  await saveDay(nd);
+  return nd;
+}
+async function closeDay(x: Ctx, od: Day) {
+  const em = await energyModel(x, od.date), ft = totals(od.entries), p = x.profile;
+  od.closed = true; od.est_out = em.estimate_for_date.kcal; await saveDay(od);
+  return {
+    date: od.date, eaten: { k: r1(ft.k), p: r1(ft.p), c: r1(ft.c), f: r1(ft.f) }, goal: Number(od.tk ?? p.k),
+    estimated_maintenance: em.estimate_for_date.kcal, vs_maintenance: r10(ft.k - em.estimate_for_date.kcal), confidence: em.confidence,
+  };
 }
 const totals = (es: Entry[]) => es.reduce((t, e) => ({ k: t.k + (+e.k || 0), p: t.p + (+e.p || 0), c: t.c + (+e.c || 0), f: t.f + (+e.f || 0) }), { k: 0, p: 0, c: 0, f: 0 });
 async function saveDay(d: Day) {
@@ -212,10 +232,14 @@ async function energyModel(x: Ctx, forDate?: string, window = 35) {
   const since = new Date(Date.parse(forDate ?? t) - window * 86400000).toISOString().slice(0, 10);
   const [D, H, A] = await Promise.all([
     sb.from("days").select("date,weight_start,k,closed").eq("user_id", x.uid).gte("date", since).order("date").then(must),
-    sb.from("health_days").select("date,steps").eq("user_id", x.uid).gte("date", since).then(must),
+    sb.from("health_days").select("date,steps,weight_kg,in_k").eq("user_id", x.uid).gte("date", since).then(must),
     sb.from("activities").select("date,type,minutes,intensity,met,source").eq("user_id", x.uid).gte("date", since).then(must),
-  ]) as [{ date: string; weight_start: Num; k: number; closed: boolean }[], { date: string; steps: number | null }[], Activity[]];
-  const weighs = (D ?? []).filter((d) => d.weight_start).map((d) => ({ date: d.date, kg: Number(d.weight_start) }));
+  ]) as [{ date: string; weight_start: Num; k: number; closed: boolean }[], { date: string; steps: number | null; weight_kg: Num; in_k: Num }[], Activity[]];
+  // Weights: Chop weigh-ins, plus Apple Health weights (scales, other apps) on days without one.
+  const chopW = new Set((D ?? []).filter((d) => d.weight_start).map((d) => d.date));
+  const weighs = [...(D ?? []).filter((d) => d.weight_start).map((d) => ({ date: d.date, kg: Number(d.weight_start) })),
+    ...(H ?? []).filter((h) => h.weight_kg != null && !chopW.has(h.date)).map((h) => ({ date: h.date, kg: Number(h.weight_kg) }))]
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
   let ew: number | null = null; for (const w of weighs) ew = ew == null ? w.kg : ew + 0.1 * (w.kg - ew); // smoothed current weight
   const kg = ew ?? 75, bmr = mifflin(kg, p), rho = kcalPerKg(kg, p);
   const act = (date: string) => {
@@ -224,7 +248,11 @@ async function energyModel(x: Ctx, forDate?: string, window = 35) {
     return { kcal: (st != null ? stepsNet(st, kg, p, bmr) : 0) + w, known: st != null || w > 0, stepsKnown: st != null, workouts: w };
   };
   const first = weighs[0]?.date, last = weighs[weighs.length - 1]?.date;
-  const logged = (D ?? []).filter((d) => d.closed && Number(d.k) > 500 && first && d.date >= first && d.date < last!);
+  // Intake: days logged in Chop, plus days where other apps saved food to Apple Health and Chop has none.
+  const chopK = new Set((D ?? []).filter((d) => Number(d.k) > 500).map((d) => d.date)), today = logDay(x.tz);
+  const intakeDays = [...(D ?? []).filter((d) => d.closed && Number(d.k) > 500).map((d) => ({ date: d.date, k: Number(d.k) })),
+    ...(H ?? []).filter((h) => Number(h.in_k) > 500 && !chopK.has(h.date) && h.date < today).map((h) => ({ date: h.date, k: Number(h.in_k) }))];
+  const logged = intakeDays.filter((d) => first && d.date >= first && d.date < last!);
   const meanAct = logged.length ? logged.reduce((s, d) => s + act(d.date).kcal, 0) / logged.length : 0;
   const prior = bmr * BASE_PAL + meanAct;
   let observed: number | null = null, slope: number | null = null, conf = "low", typical = prior;
@@ -313,7 +341,7 @@ const TOOLS: Record<string, Tool> = {
       const drip = num(a.drip_g); if (drip) out.push(dripEntry(drip));
       const d = await openDay(x), add = totals(out);
       if (a.plan_only) return { plan_only: true, items: out, adds: { k: r1(add.k), p: r1(add.p), c: r1(add.c), f: r1(add.f) }, day_would_be: r1((d ? totals(d.entries).k : 0) + add.k), goal: d?.tk ?? x.profile.k, ceiling: x.profile.ceiling };
-      if (!d) throw new Error("No open day. Ask for the morning weigh-in and call weigh_in first.");
+      if (!d) throw new Error("Couldn't open today's log. Try again.");
       d.entries.push(...out); await saveDay(d);
       return { logged: out, ...summary(d, x.profile) };
     },
@@ -355,22 +383,16 @@ const TOOLS: Record<string, Tool> = {
     },
   },
   weigh_in: {
-    description: "Morning weigh-in in kg. Closes the open day if it's from an earlier date (recording its estimated maintenance and how the day compared) and opens today.",
+    description: "Weigh-in in kg (optional, whenever the user weighs). Sets today's weight. Days also start on their own at 06:00 local time; a weigh-in before then closes the previous day early (recording its estimated maintenance and how the day compared) and opens today.",
     inputSchema: { type: "object", properties: { kg: { type: "number" } }, required: ["kg"] },
     run: async (x, a) => {
       const kg = num(a.kg); if (kg == null || kg < 25 || kg > 300) throw new Error("Weight must be in kg.");
       const t = dayIn(x.tz), od = await openDay(x), p = x.profile; let closed = null;
-      if (od && od.date !== t) {
-        const em = await energyModel(x, od.date); const ft = totals(od.entries);
-        od.closed = true; od.est_out = em.estimate_for_date.kcal; await saveDay(od);
-        closed = {
-          date: od.date, eaten: { k: r1(ft.k), p: r1(ft.p), c: r1(ft.c), f: r1(ft.f) }, goal: Number(od.tk ?? p.k),
-          estimated_maintenance: em.estimate_for_date.kcal, vs_maintenance: r10(ft.k - em.estimate_for_date.kcal), confidence: em.confidence,
-          weight_change_kg: od.weight_start ? Math.round((kg - Number(od.weight_start)) * 100) / 100 : null,
-        };
+      if (od && od.date < t) {
+        closed = { ...(await closeDay(x, od)), weight_change_kg: od.weight_start ? Math.round((kg - Number(od.weight_start)) * 100) / 100 : null };
       }
       const ex = (await sb.from("days").select("*").eq("user_id", x.uid).eq("date", t).maybeSingle()).data as Day | null;
-      const d: Day = ex ? { ...ex, weight_start: kg, closed: false } : { user_id: x.uid, date: t, weight_start: kg, closed: false, entries: [], tk: p.k, tp: p.p, tc: p.c, tf: p.f, k: 0, p: 0, c: 0, f: 0 };
+      const d: Day = ex ? { ...ex, weight_start: kg, closed: false, ...(Number(ex.weight_start) !== kg ? { health_weight_at: null } : {}) } as Day : { user_id: x.uid, date: t, weight_start: kg, closed: false, entries: [], tk: p.k, tp: p.p, tc: p.c, tf: p.f, k: 0, p: 0, c: 0, f: 0 };
       await saveDay(d);
       return { closed_day: closed, opened: d.date, weight_start: kg };
     },
@@ -516,6 +538,12 @@ const TOOLS: Record<string, Tool> = {
       return must(await sb.from("profiles").select("*").eq("user_id", x.uid).single());
     },
   },
+  get_health_days: {
+    description: "What Apple Health (or Health Connect) sent per day: steps, weight from scales or other apps, food other apps logged (in_k etc., Chop's own excluded) and menstrual flow. For trends and cycle-aware answers; menstrual data only when the user raises it or asks.",
+    inputSchema: { type: "object", properties: { days: { type: "number" } } }, readOnly: true,
+    run: async (x, a) => must(await sb.from("health_days").select("date,steps,weight_kg,in_k,in_p,in_c,in_f,cycle_flow").eq("user_id", x.uid)
+      .gte("date", new Date(Date.now() - Math.min(400, num(a.days) ?? 60) * 86400000).toISOString().slice(0, 10)).order("date")),
+  },
   get_settings: {
     description: "Goal, macro targets, ceiling, profile and calm mode.",
     inputSchema: { type: "object", properties: {} }, readOnly: true,
@@ -619,7 +647,7 @@ const MCP_INSTRUCTIONS = [
   "2. Never compute macros yourself: pass foodId plus grams or qty to log_food and let the server calculate.",
   "3. Bone-in chicken: pass the raw weight; the server applies the user's bone share unless they give the bone weight (bone). Air-fried with drip: pass drip_g.",
   "4. 'Can I fit X' or 'how much X can I have': use plan_only or how_much_can_i_have and log nothing.",
-  "5. A bare number like 76.4 is the morning weigh-in (weigh_in). When it closes a day, show that day's totals vs goal, the weight change, and how it compared with estimated maintenance, in neutral words.",
+  "5. Days start on their own at 06:00 local time, so snacks after midnight count to the day before. Weigh-ins are optional: a bare number like 76.4 is a weigh-in (weigh_in). When a response includes closed_day, show that day's totals vs goal, the weight change, and how it compared with estimated maintenance, in neutral words. Never ask for a weigh-in before logging food.",
   "6. A new label for a saved food goes to save_food with that food's id (old rate kept in history; applies from today).",
   "7. After every log, reply with a compact table (item, kcal, P, C, F) and what's left of the calorie goal; mention the ceiling only once the goal is passed. No extra commentary unless asked.",
   "8. Workouts the phone can't see go to log_activity. Describe movement in steps and minutes, never calories burned.",
@@ -628,6 +656,7 @@ const MCP_INSTRUCTIONS = [
   "11. If an amount is ambiguous (raw or cooked, grams), ask one short question before logging.",
   "12. Estimating a food that isn't saved: (a) source order: the label, the user's earlier logs, USDA FoodData Central, FAO/INFOODS West African table 2019 for Ghanaian foods, the brand's published nutrition, else a component build; never invent a rate. (b) Match raw or cooked to how it was weighed; a raw-weighed food needs a raw rate. (c) Mixed dishes: split into components with weight shares and write the shares in the source. (d) Check 4P + 4C + 9F is within about 10% of kcal and that kcal per 100 g is plausible for the food type. (e) Save it with save_food (conf label, db or est) before log_food, so the next log uses the same rate. Mark estimates as est. in the reply.",
   "13. Batch cooking (he weighs what goes into a pot, then the cooked pot): call build_recipe with each ingredient as it went in (raw weights, raw rates) and the cooked weight (cooked_g, or pot with food minus the empty pot). Leave out water; log bone-in meat separately. It saves the dish as a per-100 g food; log servings with log_food by cooked grams. When he cooks the same dish again, pass its id so the rate updates.",
+  "14. Apple Health data (get_health_days): weights from scales count as weigh-ins in the maintenance estimate; food other apps logged counts for days not logged in Chop. Menstrual cycle: only bring it up when the user asks or raises it; describe the phase and evidence-based points neutrally (appetite is often higher in the luteal phase; iron needs during the period), never as a rule to eat less.",
 ].join("\n");
 async function handleRpc(x: Ctx, msg: { id?: unknown; method: string; params?: Record<string, unknown> }) {
   const reply = (result: unknown) => ({ jsonrpc: "2.0", id: msg.id, result });
