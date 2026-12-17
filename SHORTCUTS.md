@@ -31,7 +31,7 @@ Tap **Reconnect** in You → Apple Health. That makes a new key and hands it to 
 
 
 ## Reading more from Apple Health (built into Chop Health since 17 Dec 2026)
-The Extras steps below now sit inside Chop Health itself, just above "Stop and output": one shortcut, one Add. Current link: https://www.icloud.com/shortcuts/62b8b9cbdb9c46c99202adc4c9d1ae6b. A Find Health Samples step that finds nothing stops the run, but every step before it, including the sync, has already finished.
+The Extras steps below now sit inside Chop Health itself, just above "Stop and output": one shortcut, one Add. Current link: https://www.icloud.com/shortcuts/3cd637baa9cf42ea9ca20d3ecbef73ab. A Find Health Samples step that finds nothing stops the run, but every step before it, including the sync, has already finished.
 
 ### Chop Health Extras (the original separate version)
 Read-only, and separate from Chop Health so it can't break the main sync. It sends Chop:
