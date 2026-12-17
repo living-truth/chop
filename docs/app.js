@@ -517,7 +517,7 @@ function renderYou() {
   const connected = hk && hk.last_used_at;
   if (!IS_IOS) {
     g.append(connected
-      ? cell("heartbeat", "p", "Connected through your iPhone", "Last synced " + shortD(hk.last_used_at) + ". Your iPhone brings steps in and sends weight and finished days to Apple Health, so there's nothing to do here.")
+      ? h("div", null, cell("heartbeat", "p", "Connected through your iPhone", "Last synced " + shortD(hk.last_used_at) + ". Your iPhone brings steps in and sends weight and finished days to Apple Health, so there's nothing to do here."), ...healthReadCells())
       : cell("device-mobile", "k", "Set up on your iPhone", "Apple Health only lives on iPhone. Open Chop there (same account): You → Apple Health → Add, then Connect. Anything you log here syncs to Health from the phone."));
     return;
   }
@@ -525,7 +525,8 @@ function renderYou() {
     g.append(cell("heartbeat", "p", "Connected", "Last synced " + shortD(hk.last_used_at) + ". Steps come in; weight and finished days go to Health.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: runShortcut(null, "you") }, "Sync now")),
       cell("clock-clockwise", "k", "Also sync at night (optional)", "Every in-app sync already runs both shortcuts. This adds a nightly run while Chop is closed", h("i", { class: "ph ph-caret-right muted" }), automationSheet),
       ...(CFG.healthExtrasUrl ? [extrasCell()] : []),
-      ...(needsShortcutUpdate() ? [cell("arrow-circle-up", "f", "Update Chop Health", "The new version also reads weight from scales, food from other apps and your cycle. About 30 seconds.", h("button", { class: "btn k sm", text: "Update", onclick: updateSheet }))] : []),
+      ...healthReadCells(),
+      ...(needsShortcutUpdate() ? [cell("arrow-circle-up", "f", "Update Chop Health", "The new version reads weight, other apps' food and your cycle, and never stops on missing data. About 30 seconds.", h("button", { class: "btn k sm", text: "Update", onclick: updateSheet }))] : []),
       cell("arrows-clockwise", "f", "Reconnect", "If syncing stops working", h("button", { class: "btn ghost sm", text: "Reconnect", onclick: connectHealth })));
   } else {
     g.append(h("div", { class: "cell", style: "display:block" }, h("div", { class: "sub", text: "Lets Chop read your daily steps (for the maintenance estimate) and save your weight and food to Apple Health. Two taps:" })),
@@ -948,7 +949,9 @@ function extrasCell() {
     cell("plus-circle", "c", "Extras: weight, other apps' food, cycle", on ? (at ? "On. Last read " + shortD(at) + ". Runs after each sync." : "On. Runs after each sync. Add the shortcut first if you haven't.") : "Off. Add Chop Health Extras, then turn this on.", h("span", { class: "switch" }, sw, h("span"))),
     !at ? cell("download-simple", "c", "Get Chop Health Extras", "Read-only. It never changes your Health data.", h("a", { class: "btn ghost sm", style: "text-decoration:none", href: CFG.healthExtrasUrl, target: "_blank", onclick: () => store.set("chop_hx", true) }, "Add")) : null);
 }
-const needsShortcutUpdate = () => IS_IOS && (CFG.healthShortcutVersion || 1) > 1 && !S.me?.profile?.health_extras_at && store.get("chop_hs_ver", 1) < (CFG.healthShortcutVersion || 1);
+// The version on this phone: what the shortcut last reported (v3+ sends it), else 2 if it ever sent extras, else 1.
+const phoneShortcutV = () => S.me?.profile?.health_shortcut_v || (S.me?.profile?.health_extras_at ? 2 : 1);
+const needsShortcutUpdate = () => IS_IOS && Math.max(phoneShortcutV(), store.get("chop_hs_ver", 1)) < (CFG.healthShortcutVersion || 1);
 function updateSheet() {
   openSheet("Update Chop Health", h("div", { style: "display:grid;gap:14px" },
     h("ol", { class: "steps" },
@@ -957,6 +960,21 @@ function updateSheet() {
       h("li", { text: "Tap Sync now. You don't need to reconnect: your key stays on this phone." })),
     h("a", { class: "btn k", style: "text-decoration:none", href: CFG.healthShortcutUrl, target: "_blank", onclick: () => store.set("chop_hs_ver", CFG.healthShortcutVersion || 1) }, icon("download-simple"), "Get the new version"),
     h("div", { class: "sub", text: "If you skip step 1, the new one is called \"Chop Health 2\". Delete the old one and rename it to Chop Health, because Chop runs it by that name." })));
+}
+// What the phone shortcut reads from Apple Health (Chop tells it on each sync; nothing to edit on the phone).
+function healthReadCells() {
+  const hr = S.me?.profile?.health_read || {};
+  const sw = (key, on, ic, color, title, sub) => {
+    const c = h("input", { type: "checkbox", "aria-label": title }); c.checked = on;
+    c.addEventListener("change", () => act(() => tool("set_profile", { health_read: { [key]: c.checked } }), c.checked ? title + ": on" : title + ": off"));
+    return cell(ic, color, title, sub, h("span", { class: "switch" }, c, h("span")));
+  };
+  return [
+    h("div", { class: "cell", style: "display:block" }, h("div", { class: "sub", text: "Also read from Apple Health on each sync. Steps are always read." })),
+    sw("weight", hr.weight !== false, "scales", "p", "Weight from scales and other apps", "Fills in days you didn't weigh in here"),
+    sw("food", hr.food !== false, "devices", "c", "Food from other apps", "Counts toward maintenance only on days you didn't log in Chop"),
+    sw("cycle", hr.cycle === true, "drop", "f", "Cycle", "Shows your cycle phase on Today. Only you see it."),
+  ];
 }
 function automationSheet() {
   openSheet("Make it automatic", h("div", { style: "display:grid;gap:14px" },

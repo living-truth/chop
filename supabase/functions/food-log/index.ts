@@ -528,12 +528,18 @@ const TOOLS: Record<string, Tool> = {
   },
   set_profile: {
     description: "Name, height (cm), age, sex, optional body-fat % (improves the energy-per-kg estimate), time zone (IANA, e.g. Africa/Accra) and calm mode (hide numbers on Today).",
-    inputSchema: { type: "object", properties: { display_name: { type: "string" }, height_cm: { type: "number" }, age: { type: "number" }, body_fat_pct: { type: "number" }, sex: { type: "string", enum: ["male", "female"] }, tz: { type: "string" }, calm_mode: { type: "boolean" } } },
+    inputSchema: { type: "object", properties: { display_name: { type: "string" }, height_cm: { type: "number" }, age: { type: "number" }, body_fat_pct: { type: "number" }, sex: { type: "string", enum: ["male", "female"] }, tz: { type: "string" }, calm_mode: { type: "boolean" }, health_read: { type: "object", description: "What the phone shortcut reads from Apple Health: {weight, food, cycle} booleans" } } },
     run: async (x, a) => {
       const patch: Record<string, unknown> = {};
       for (const k of ["height_cm", "age", "body_fat_pct"]) if (num(a[k]) != null) patch[k] = num(a[k]);
       for (const k of ["display_name", "sex", "tz"]) if (a[k]) patch[k] = String(a[k]);
       if (a.calm_mode !== undefined) patch.calm_mode = a.calm_mode === true || a.calm_mode === "true";
+      if (a.health_read && typeof a.health_read === "object") {
+        const cur = ((x.profile as unknown as { health_read?: Record<string, boolean> }).health_read) ?? {};
+        const hr: Record<string, boolean> = { ...cur };
+        for (const k of ["weight", "food", "cycle"]) if (k in (a.health_read as Record<string, unknown>)) hr[k] = (a.health_read as Record<string, unknown>)[k] === true;
+        patch.health_read = hr;
+      }
       must(await sb.from("profiles").update(patch).eq("user_id", x.uid));
       return must(await sb.from("profiles").select("*").eq("user_id", x.uid).single());
     },

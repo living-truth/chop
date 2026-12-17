@@ -42,3 +42,13 @@ Read-only, and separate from Chop Health so it can't break the main sync. It sen
 Shared link: https://www.icloud.com/shortcuts/609774f5500540fcbda21ec3352becc5 (also `healthExtrasUrl` in docs/config.js).
 
 Automations can't be shared, so the app runs it for everyone: every in-app sync (Sync now, the weigh-in, Connect) runs Chop Health and then Chop Health Extras through chained x-callback URLs, then returns to Chop. It's on once someone taps Add, or once Extras has sent data (`profiles.health_extras_at`), and there's a switch in You → Apple Health. A nightly automation is optional: add Chop Health Extras as a second Run Shortcut after Chop Health. If a run stops at a type someone has no data for, it's the last step, so everything before it has already been sent.
+
+
+## Version 3 (17 Dec 2026): Chop decides what to read
+`shortcuts/build_v3.py` builds v3 from the working shortcut's iCloud copy:
+- Chop's answer to the steps sync includes `read: {weight, food, cycle}`, each `[1]` (read) or `[]` (skip). Each Find Health Samples step sits inside a "Repeat with each" over its list. A type is never searched before Health has data for it (a Find that finds nothing would stop the shortcut), and the cycle is read only if the person turns it on in You → Apple Health.
+- The Extras steps reuse the key read at the top. The duplicate key-file steps were removed.
+- "Dietary Energy" is now "Dietary Calories", the name Shortcuts uses.
+- Each POST adds `&v=3`. Chop stores it (`profiles.health_shortcut_v`), and the app shows Update to anyone on an older version (`healthShortcutVersion` in config.js).
+
+What to read is decided on the server now, so changes there reach everyone without a new shortcut.

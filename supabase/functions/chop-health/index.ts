@@ -136,7 +136,8 @@ Deno.serve(async (req) => {
   const extras = await saveExtras(uid, body as Record<string, unknown>, now);
   // Any extras key, even an empty list, means this phone runs the newer shortcut (used for the app's "Update" prompt).
   const isExtras = ["weights", "energy", "protein", "carbs", "fat", "flow", "workouts"].some((k) => k in (body as Record<string, unknown>));
-  if (isExtras) await sb.from("profiles").update({ health_extras_at: now }).eq("user_id", uid);
+  const ver = Number(url.searchParams.get("v")) || null;
+  if (isExtras || ver) await sb.from("profiles").update({ ...(isExtras ? { health_extras_at: now } : {}), ...(ver ? { health_shortcut_v: ver } : {}) }).eq("user_id", uid);
 
   // 2) what Apple Health is still missing
   const { data: pend } = await sb.from("days").select("date,weight_start,closed,k,p,c,f,health_weight_at,health_food_at")
@@ -149,5 +150,22 @@ Deno.serve(async (req) => {
     if (item.weight_kg != null || item.kcal != null) health.push(item);
   }
   // Not marked here: the shortcut confirms with ?ack=1 after writing, so a failed run never loses anything.
-  return json({ ok: true, days_synced, ...(extras.any ? { extras } : {}), health });
+  // 3) Which Apple Health types the shortcut should read this time. A Find step that finds nothing stops the
+  //    shortcut, so a type is only offered once Chop knows Health has some (Chop's own writes count), and the
+  //    cycle is read only if the person turned it on. Each is a list: [1] = read, [] = skip.
+  const since90 = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+  const [pr, wd, fd, hx] = await Promise.all([
+    sb.from("profiles").select("health_read").eq("user_id", uid).maybeSingle(),
+    sb.from("days").select("date").eq("user_id", uid).gte("date", since90).not("health_weight_at", "is", null).limit(1),
+    sb.from("days").select("date").eq("user_id", uid).gte("date", since90).not("health_food_at", "is", null).limit(1),
+    sb.from("health_days").select("weight_kg,in_k").eq("user_id", uid).gte("date", since90).or("weight_kg.not.is.null,in_k.not.is.null").limit(20),
+  ]);
+  const pref = ((pr.data as { health_read?: Record<string, boolean> } | null)?.health_read) ?? {};
+  const hxr = (hx.data ?? []) as { weight_kg: number | null; in_k: number | null }[];
+  const read = {
+    weight: pref.weight !== false && ((wd.data ?? []).length > 0 || hxr.some((r) => r.weight_kg != null)) ? [1] : [],
+    food: pref.food !== false && ((fd.data ?? []).length > 0 || hxr.some((r) => r.in_k != null)) ? [1] : [],
+    cycle: pref.cycle === true ? [1] : [],
+  };
+  return json({ ok: true, days_synced, ...(extras.any ? { extras } : {}), health, read });
 });
