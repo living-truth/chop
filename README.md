@@ -51,6 +51,7 @@ The Supabase connector accepts at most 64 KB per deploy, so `food-log/index.ts` 
 1. Put your project URL and **anon public** key (Project Settings → API) into `docs/config.js`. Both are safe to publish.
 2. Push `docs/` to a GitHub repository, then turn on **Settings → Pages** (main branch, root).
 3. Open the page on your iPhone in Safari, then Share → **Add to Home Screen**. It opens full-screen like an app.
+4. For password recovery, make sure the exact deployed app URL (for example `https://living-truth.github.io/chop/`) is allowed in Supabase **Authentication → URL Configuration → Redirect URLs** and is also the Site URL. In **Email Templates → Reset Password**, use the Supabase confirmation link (`{{ .ConfirmationURL }}`). Then use **Forgot password?** on the sign-in screen, open the email link and choose a new password. This uses Supabase Auth; no database migration or Edge Function deploy is needed. Test with a non-owner account before relying on recovery.
 
 ### 4. Your account and your history
 

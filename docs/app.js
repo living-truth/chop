@@ -1273,10 +1273,58 @@ function showProblem(title, msg) {
 }
 
 /* ---------- auth screen ---------- */
-let signup = false;
+let signup = false, recoveryUser = null, authStarted = false, authVersion = 0;
+const recoveryKey = "chop_password_recovery";
+const initialHash = new URLSearchParams(location.hash.slice(1));
+const initialQuery = new URLSearchParams(location.search);
+let awaitingRecovery = initialHash.get("type") === "recovery";
+let callbackError = initialHash.has("error") || initialHash.has("error_code") ||
+  initialQuery.has("error") || initialQuery.has("error_code");
+function rememberRecovery(id) {
+  try { if (id) sessionStorage.setItem(recoveryKey, id); else sessionStorage.removeItem(recoveryKey); } catch {}
+}
+function rememberedRecovery() { try { return sessionStorage.getItem(recoveryKey); } catch { return null; } }
 function showAuth() { hideLoader(); $("auth").hidden = false; $("app").hidden = true; $("tabbar").hidden = true; }
 function showApp() { $("auth").hidden = true; $("app").hidden = false; $("tabbar").hidden = false; }
-$("a-mode").addEventListener("click", () => { signup = !signup; $("a-go").textContent = signup ? "Create account" : "Sign in"; $("a-mode").textContent = signup ? "Have an account? Sign in" : "New here? Create an account"; $("a-pass").autocomplete = signup ? "new-password" : "current-password"; });
+function setSignup(value) {
+  signup = value;
+  $("a-go").textContent = signup ? "Create account" : "Sign in";
+  $("a-mode").textContent = signup ? "Have an account? Sign in" : "New here? Create an account";
+  $("a-pass").autocomplete = signup ? "new-password" : "current-password";
+  $("a-forgot").hidden = signup;
+}
+function showSignIn(note = "") {
+  setSignup(false);
+  $("auth-form").hidden = false; $("recovery-form").hidden = true;
+  $("a-note").textContent = note; $("r-note").textContent = "";
+  $("r-pass").value = $("r-confirm").value = "";
+  showAuth();
+}
+function clearRecovery() { recoveryUser = null; rememberRecovery(null); }
+function beginRecovery(sess) {
+  ++authVersion; // cancel any queued normal startup
+  session = sess; recoveryUser = sess.user.id; rememberRecovery(recoveryUser);
+  $("auth-form").hidden = true; $("recovery-form").hidden = false;
+  $("a-pass").value = $("r-pass").value = $("r-confirm").value = "";
+  $("r-note").textContent = "";
+  showAuth(); $("r-pass").focus();
+}
+function routeSession(sess, force = false) {
+  const changed = (sess?.access_token || null) !== (session?.access_token || null);
+  session = sess;
+  if (!force && authStarted && !changed) return;
+  authStarted = true;
+  const version = ++authVersion;
+  // Run outside Supabase's auth callback lock, and skip stale scheduled work.
+  setTimeout(() => { if (version === authVersion && !recoveryUser && !awaitingRecovery) start(sess); }, 0);
+}
+function failedLink() {
+  awaitingRecovery = callbackError = false;
+  ++authVersion; clearRecovery(); session = null; authStarted = false;
+  try { history.replaceState(null, "", location.pathname); } catch {}
+  showSignIn("This email link is invalid or has expired. Request a new one below.");
+}
+$("a-mode").addEventListener("click", () => { setSignup(!signup); $("a-note").textContent = ""; });
 $("auth-form").addEventListener("submit", async (e) => {
   e.preventDefault(); if (!sb) { $("a-note").textContent = "The app can't reach its server right now. Try again in a moment."; return; }
   const email = $("a-email").value.trim(), password = $("a-pass").value; $("a-note").textContent = "…";
@@ -1286,9 +1334,57 @@ $("auth-form").addEventListener("submit", async (e) => {
   $("a-note").textContent = "";
 });
 $("a-magic").addEventListener("click", async () => { if (!sb) return; const email = $("a-email").value.trim(); if (!email) { $("a-note").textContent = "Enter your email first."; return; } const r = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.href.split("#")[0] } }); $("a-note").textContent = r.error ? r.error.message : "Sign-in link sent. Open it on this device."; });
+$("a-forgot").addEventListener("click", async () => {
+  const emailField = $("a-email"), button = $("a-forgot"), note = $("a-note");
+  if (!emailField.reportValidity()) { emailField.focus(); return; }
+  if (!sb) { note.textContent = "Can't reach the server right now. Try again."; return; }
+  if (button.disabled) return;
+  button.disabled = true; note.textContent = "Sending reset link…";
+  try {
+    // Use the app's registered URL, without tabs, tokens or other query parameters.
+    const { error } = await sb.auth.resetPasswordForEmail(emailField.value.trim(), {
+      redirectTo: location.origin + location.pathname
+    });
+    if (error) throw error;
+    note.textContent = "If an account exists for that email, a reset link will arrive shortly. Open it to choose a new password.";
+  } catch {
+    note.textContent = "Couldn't send the reset link. Check your email address and try again in a moment.";
+  } finally { button.disabled = false; }
+});
+$("recovery-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const button = $("r-go"), note = $("r-note"), password = $("r-pass").value;
+  if (button.disabled) return;
+  if (!sb || !recoveryUser || session?.user?.id !== recoveryUser) { note.textContent = "Your reset session has expired. Request a new link."; return; }
+  if (password.length < 6) { note.textContent = "Use at least 6 characters."; return; }
+  if (password !== $("r-confirm").value) { note.textContent = "The passwords don't match."; return; }
+  button.disabled = $("r-cancel").disabled = true; note.textContent = "Updating your password…";
+  try {
+    const { error } = await sb.auth.updateUser({ password });
+    if (error) throw error;
+    $("r-pass").value = $("r-confirm").value = $("a-pass").value = "";
+    clearRecovery(); $("recovery-form").hidden = true; $("auth-form").hidden = false;
+    note.textContent = ""; routeSession(session, true);
+    toast("Password updated. You're signed in.");
+  } catch (error) {
+    note.textContent = error.message || "Couldn't update your password. Try again, or request a new link.";
+  } finally { button.disabled = $("r-cancel").disabled = false; }
+});
+$("r-cancel").addEventListener("click", async () => {
+  if ($("r-cancel").disabled) return;
+  $("r-go").disabled = $("r-cancel").disabled = true;
+  try {
+    // Discard the recovery session on this device, not other devices.
+    const { error } = await sb.auth.signOut({ scope: "local" });
+    if (error) throw error;
+    clearRecovery(); routeSession(null, true);
+    showSignIn("You can request another reset link.");
+  } catch (error) { $("r-note").textContent = error.message || "Couldn't cancel. Try again."; }
+  finally { $("r-go").disabled = $("r-cancel").disabled = false; }
+});
 
 async function start(sess) {
-  session = sess; if (!session) { showAuth(); return; }
+  session = sess; if (!session) { $("auth-form").hidden = false; $("recovery-form").hidden = true; showAuth(); return; }
   showApp(); render();
   try { await reload(); } catch (e) { toast("Couldn't load your log: " + e.message); }
   hideLoader();
@@ -1296,6 +1392,27 @@ async function start(sess) {
   if (!store.get("chop_tour_done", 0)) showWelcome(); else healthPrompt();
 }
 setTimeout(hideLoader, 9000);
-if (!initClient()) showAuth();
-else { sb.auth.onAuthStateChange((_ev, s) => { if ((s?.access_token || null) !== (session?.access_token || null)) start(s); }); sb.auth.getSession().then(({ data }) => start(data.session)); }
+if (!initClient()) showSignIn();
+else {
+  // Supabase emits PASSWORD_RECOVERY after validating the email link.
+  // INITIAL_SESSION can arrive first; don't route that link into the app.
+  sb.auth.onAuthStateChange((event, sess) => {
+    if (event === "PASSWORD_RECOVERY" && sess?.user?.id) {
+      awaitingRecovery = callbackError = false; beginRecovery(sess); return;
+    }
+    if (awaitingRecovery || callbackError) {
+      if (event === "INITIAL_SESSION") setTimeout(() => {
+        if (awaitingRecovery || callbackError) failedLink();
+      }, 1000);
+      return;
+    }
+    if (recoveryUser) {
+      if (sess?.user?.id === recoveryUser) { session = sess; return; }
+      clearRecovery(); showSignIn("Your reset session ended. Request a new link if needed.");
+    } else if (sess?.user?.id && rememberedRecovery() === sess.user.id) {
+      beginRecovery(sess); return;
+    } else if (rememberedRecovery()) clearRecovery();
+    routeSession(sess);
+  });
+}
 }

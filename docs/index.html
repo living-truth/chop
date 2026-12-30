@@ -136,7 +136,17 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
     <div id="a-pass-wrap"><label class="f" for="a-pass">Password</label><input id="a-pass" type="password" autocomplete="current-password" minlength="6" placeholder="At least 6 characters"></div>
     <button class="btn k" id="a-go" type="submit">Sign in</button>
     <div class="row between wrap"><button class="linkbtn" type="button" id="a-mode">New here? Create an account</button><button class="linkbtn" type="button" id="a-magic">Email me a sign-in link</button></div>
-    <div class="sub" id="a-note" role="status"></div>
+    <button class="linkbtn" type="button" id="a-forgot">Forgot password?</button>
+    <div class="sub" id="a-note" role="status" aria-live="polite"></div>
+  </form>
+  <form class="card" id="recovery-form" hidden>
+    <h2 style="margin:0">Choose a new password</h2>
+    <p class="sub">Set a new password for your existing Chop account.</p>
+    <div><label class="f" for="r-pass">New password</label><input id="r-pass" type="password" autocomplete="new-password" minlength="6" required placeholder="At least 6 characters"></div>
+    <div><label class="f" for="r-confirm">Confirm new password</label><input id="r-confirm" type="password" autocomplete="new-password" minlength="6" required></div>
+    <button class="btn k" id="r-go" type="submit">Save new password</button>
+    <button class="linkbtn" type="button" id="r-cancel">Cancel and return to sign in</button>
+    <div class="sub" id="r-note" role="status" aria-live="polite"></div>
   </form>
 </section>
 
@@ -425,6 +435,6 @@ ol.steps li::before{content:counter(s);width:28px;height:28px;border-radius:50%;
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script src="config.js?v=1797508605"></script>
-<script src="app.js?v=1797508001"></script>
+<script src="app.js?v=1798646400"></script>
 </body>
 </html>
